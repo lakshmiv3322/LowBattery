@@ -2,7 +2,7 @@ import './style.css'
 import { createInitialState, dailyTwistForDate, exitDistanceInSteps, RUN_TWISTS, stepGame, worldSize, ROUND_SECONDS } from './game'
 import type { GameMode, GameState, RunTwist } from './game'
 import { createDailyLevel, getIstDateString, levels } from './levelSchema'
-import { renderGame } from './render'
+import { renderGame, renderIntro } from './render'
 import { AudioSystem } from './audio'
 import { getLeaderboard, submitScore } from './network'
 import { escapeStars, getBestStars, getDailyStreak, recordDailyWin, saveBestScore, saveBestStars } from './scores'
@@ -27,6 +27,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
       <button id="mute" class="icon-button" type="button" aria-label="Mute sound">SOUND ON</button>
     </header>
     <div id="rotate-hint" class="rotate-hint">Rotate your phone for landscape play.</div>
+    <button id="intro-skip" type="button" aria-label="Skip intro">SKIP <kbd>SPACE</kbd></button>
 
     <section id="menu" class="overlay menu-overlay">
       <div class="menu-card">
@@ -155,6 +156,9 @@ let queuedTwist: RunTwist = randomRunTwist()
 let state: GameState = createInitialState(selectedLevel)
 let lastTime = performance.now()
 let running = false
+let phase: 'menu' | 'intro' | 'playing' | 'result' = 'menu'
+let introElapsed = 0
+let introBatteryCost = false
 let generation = 0
 let hostContextVersion = 0
 let showHeatmap = false
@@ -443,8 +447,8 @@ window.addEventListener('resize', resizeCanvas)
 window.visualViewport?.addEventListener('resize', resizeCanvas)
 resizeCanvas()
 
-function begin() {
-  const restarting = running
+function begin(playIntro = false) {
+  const restarting = running || phase === 'intro'
   generation++
   dailyDateIst = getIstDateString()
   document.querySelector('#daily-date')!.textContent = `TODAY'S SHARED MAP · ${dailyDateIst} IST`
@@ -457,23 +461,47 @@ function begin() {
   updateTwistCards(queuedTwist, 'NEXT RUN TWIST')
   state = createInitialState(runLevel, adaptation, undefined, gameMode, twist)
   updateMomentMedallions()
-  running = true
   showHeatmap = false
   shell.classList.remove('show-heatmap')
   shell.classList.toggle('daily-mode', gameMode === 'daily')
   document.querySelector('#heatmap-toggle')!.setAttribute('aria-pressed', 'false')
   document.querySelector('#heatmap-toggle')!.textContent = 'SHOW RUN HEATMAP'
-  if (gameMode === 'overstimulated' && !state.adaptation && pendingHostRequests.has(runLevel.id)) showHostThinking()
-  else updateHostLog(state.adaptation)
-  showHostSpeech(state.adaptation)
   document.querySelector('#score-form')!.classList.add('hidden')
   document.querySelector('#score-status')!.textContent = ''
   shell.classList.remove('finished')
-  shell.classList.add('playing')
+  shell.classList.remove('playing', 'intro-phase')
   menu.classList.add('hidden')
   message.classList.add('hidden')
   info.classList.add('hidden')
   audio.start()
+  moodSignature = ''
+  if (playIntro) {
+    phase = 'intro'
+    introElapsed = 0
+    introBatteryCost = `${runLevel.id} ${runLevel.venue}`.toLowerCase().includes('wedding')
+    running = false
+    shell.classList.add('intro-phase')
+    audio.playIntroChord()
+  } else {
+    startGameplay()
+  }
+  lastTime = performance.now()
+}
+
+function startGameplay() {
+  if (introBatteryCost) state.battery = Math.max(0, state.battery - 8)
+  introBatteryCost = false
+  phase = 'playing'
+  running = true
+  introElapsed = 0
+  keys.clear()
+  touchKeys.clear()
+  state.interactRequested = false
+  shell.classList.remove('intro-phase')
+  shell.classList.add('playing')
+  if (gameMode === 'overstimulated' && !state.adaptation && pendingHostRequests.has(state.level.id)) showHostThinking()
+  else updateHostLog(state.adaptation)
+  showHostSpeech(state.adaptation)
   moodSignature = ''
   updateAudioMood(0, false, false)
   lastTime = performance.now()
@@ -481,9 +509,10 @@ function begin() {
 
 function showMenu() {
   generation++
+  phase = 'menu'
   shell.classList.remove('show-heatmap')
   running = false
-  shell.classList.remove('playing')
+  shell.classList.remove('playing', 'intro-phase')
   shell.classList.remove('finished', 'show-heatmap')
   shell.classList.toggle('daily-mode', gameMode === 'daily')
   state = createInitialState(selectedLevel, null, undefined, gameMode)
@@ -501,6 +530,7 @@ function showMenu() {
 function endRun() {
   if (!running) return
   running = false
+  phase = 'result'
   shell.classList.remove('playing')
   shell.classList.add('finished')
   const escaped = state.status === 'escaped'
@@ -593,8 +623,9 @@ document.querySelectorAll<HTMLButtonElement>('.mode').forEach((button) => {
   })
 })
 
-document.querySelector('#start')!.addEventListener('click', begin)
-document.querySelector('#restart')!.addEventListener('click', begin)
+document.querySelector('#start')!.addEventListener('click', () => begin(true))
+document.querySelector('#restart')!.addEventListener('click', () => begin(false))
+document.querySelector('#intro-skip')!.addEventListener('click', startGameplay)
 document.querySelector('#heatmap-toggle')!.addEventListener('click', (event) => {
   showHeatmap = !showHeatmap
   shell.classList.toggle('show-heatmap', showHeatmap)
@@ -673,11 +704,19 @@ document.querySelector('#mute')!.addEventListener('click', (event) => {
 
 window.addEventListener('keydown', (event) => {
   const key = event.key.toLowerCase()
+  if (phase === 'intro' && (key === ' ' || key === 'spacebar')) {
+    event.preventDefault()
+    startGameplay()
+    return
+  }
   if (['w', 'a', 's', 'd', 'arrowup', 'arrowleft', 'arrowdown', 'arrowright'].includes(key)) {
     event.preventDefault()
     keys.add(key)
   }
-  if (key === 'r' && !event.repeat) begin()
+  if (key === 'r' && !event.repeat) {
+    if (phase === 'intro') startGameplay()
+    else begin(false)
+  }
   if (key === 'm' && !event.repeat) {
     const muted = audio.toggle()
     document.querySelector('#mute')!.textContent = muted ? 'SOUND OFF' : 'SOUND ON'
@@ -715,6 +754,10 @@ document.querySelector('#interact')!.addEventListener('pointerdown', (event) => 
 function animate(now: number) {
   const dt = Math.min((now - lastTime) / 1000, 0.05)
   lastTime = now
+  if (phase === 'intro' && !document.hidden) {
+    introElapsed = Math.min(5.5, introElapsed + dt)
+    if (introElapsed >= 5.5) startGameplay()
+  }
   if (running && !document.hidden) {
     stepGame(state, dt, new Set([...keys, ...touchKeys]), audio)
     updateMomentMedallions()
@@ -751,6 +794,7 @@ function animate(now: number) {
   renderGame(canvas, state, showHeatmap, showHeatmap
     ? hostAdaptations.get(state.level.id) ?? state.adaptation
     : null)
+  if (phase === 'intro') renderIntro(canvas, state, introElapsed)
   requestAnimationFrame(animate)
 }
 requestAnimationFrame(animate)

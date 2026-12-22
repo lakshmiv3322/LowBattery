@@ -634,13 +634,13 @@ function drawFloor(ctx: CanvasRenderingContext2D, state: GameState) {
   }
 
   if (theme === 'wedding') {
-    const bystanders = [[18, 284, '#4f9d83'], [WORLD_WIDTH - 17, 390, '#b95c69'], [21, 510, '#6456a7'], [WORLD_WIDTH - 19, 554, '#5d8672'], [51, 620, '#d58a45']]
+    const bystanders = [[18, 220, '#4f9d83'], [WORLD_WIDTH - 17, 255, '#b95c69'], [19, 330, '#6456a7'], [WORLD_WIDTH - 18, 373, '#5d8672'], [18, 446, '#d58a45'], [WORLD_WIDTH - 18, 477, '#b95858'], [18, 548, '#4b8279'], [WORLD_WIDTH - 18, 586, '#7b5ca3'], [64, 631, '#ce8843'], [WORLD_WIDTH - 66, 631, '#cc6a62']]
     bystanders.forEach(([x, y, color], index) => drawBystander(ctx, Number(x), Number(y), String(color), state.elapsed, index))
   } else if (theme === 'fest') {
-    const bystanders = [[17, 276, '#e78c43'], [WORLD_WIDTH - 18, 342, '#5980bf'], [18, 483, '#a45aa0'], [WORLD_WIDTH - 16, 516, '#599c74'], [46, 621, '#dc6954']]
+    const bystanders = [[17, 218, '#e78c43'], [WORLD_WIDTH - 18, 257, '#5980bf'], [18, 330, '#a45aa0'], [WORLD_WIDTH - 16, 379, '#599c74'], [18, 448, '#dc6954'], [WORLD_WIDTH - 17, 480, '#d2a744'], [18, 550, '#558ac0'], [WORLD_WIDTH - 18, 589, '#9d5a91'], [65, 631, '#d48247'], [WORLD_WIDTH - 64, 631, '#64a379']]
     bystanders.forEach(([x, y, color], index) => drawBystander(ctx, Number(x), Number(y), String(color), state.elapsed, index))
   } else {
-    const bystanders = [[18, 270, '#538e92'], [WORLD_WIDTH - 17, 346, '#cf9760'], [20, 475, '#6d7f9e'], [WORLD_WIDTH - 20, 530, '#a76b75'], [48, 619, '#5d9f82']]
+    const bystanders = [[18, 218, '#538e92'], [WORLD_WIDTH - 17, 258, '#cf9760'], [20, 330, '#6d7f9e'], [WORLD_WIDTH - 20, 378, '#a76b75'], [18, 447, '#5d9f82'], [WORLD_WIDTH - 17, 481, '#6688a0'], [18, 550, '#a76b75'], [WORLD_WIDTH - 19, 589, '#629478'], [65, 631, '#c58a53'], [WORLD_WIDTH - 66, 631, '#68849a']]
     bystanders.forEach(([x, y, color], index) => drawBystander(ctx, Number(x), Number(y), String(color), state.elapsed, index))
   }
   drawAmbience(ctx, theme, state.elapsed)
@@ -1169,6 +1169,358 @@ function drawPowerCut(ctx: CanvasRenderingContext2D, player: Vec) {
   darkness.addColorStop(1, 'rgba(8,12,29,.94)')
   ctx.fillStyle = darkness
   ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT)
+}
+
+function drawIntroPerson(ctx: CanvasRenderingContext2D, x: number, y: number, color: string, elapsed: number, index: number, scale = 1, laptop = false) {
+  const wave = Math.sin(elapsed * 7 + index * 1.8)
+  const step = Math.floor(elapsed * 5 + index) % 2
+  ctx.save()
+  ctx.translate(x, y + Math.sin(elapsed * 3 + index) * 2)
+  ctx.scale(scale, scale)
+  ctx.fillStyle = 'rgba(63,39,29,.28)'
+  ctx.beginPath()
+  ctx.ellipse(0, 16, 13, 5, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#493b3a'
+  ctx.fillRect(-5, 11 + (step ? 2 : -2), 4, 9)
+  ctx.fillRect(1, 11 - (step ? 2 : -2), 4, 9)
+  ctx.fillStyle = '#f1d8b8'
+  ctx.fillRect(-6, 19 + (step ? 2 : -2), 6, 2)
+  ctx.fillRect(1, 19 - (step ? 2 : -2), 6, 2)
+  ctx.fillStyle = color
+  ctx.beginPath()
+  ctx.roundRect(-9, -4, 18, 18, 5)
+  ctx.fill()
+  ctx.fillStyle = '#f5c542'
+  ctx.fillRect(-6, 6, 12, 2)
+  ctx.strokeStyle = '#d99b78'
+  ctx.lineWidth = 4
+  ctx.lineCap = 'round'
+  ctx.beginPath()
+  ctx.moveTo(-8, -1)
+  ctx.lineTo(-14, -8 + wave * 2)
+  ctx.lineTo(-16, -16 + wave * 3)
+  ctx.moveTo(8, -1)
+  ctx.lineTo(13, -9 - wave * 2)
+  ctx.lineTo(15, -16 - wave * 3)
+  ctx.stroke()
+  ctx.fillStyle = '#d99b78'
+  ctx.beginPath()
+  ctx.arc(0, -13, 8, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#2c2025'
+  ctx.beginPath()
+  ctx.arc(0, -16, 8, Math.PI, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#201c27'
+  ctx.beginPath()
+  ctx.arc(-2.5, -13, 1, 0, Math.PI * 2)
+  ctx.arc(2.5, -13, 1, 0, Math.PI * 2)
+  ctx.fill()
+  if (laptop) {
+    ctx.fillStyle = '#344654'
+    ctx.fillRect(8, 0, 15, 10)
+    ctx.fillStyle = '#8ed6d0'
+    ctx.fillRect(10, 2, 11, 6)
+    ctx.fillStyle = '#e2c89b'
+    ctx.fillRect(6, 10, 20, 2)
+  }
+  ctx.restore()
+}
+
+function drawIntroHorse(ctx: CanvasRenderingContext2D, x: number, y: number, elapsed: number) {
+  const bob = Math.sin(elapsed * 5) * 2
+  ctx.save()
+  ctx.translate(x, y + bob)
+  ctx.fillStyle = 'rgba(58,38,33,.25)'
+  ctx.beginPath()
+  ctx.ellipse(0, 14 - bob, 43, 9, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#f9f1dc'
+  ctx.beginPath()
+  ctx.ellipse(0, -4, 35, 18, -.04, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#fffaf0'
+  ctx.beginPath()
+  ctx.ellipse(31, -15, 11, 14, -.25, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.beginPath()
+  ctx.moveTo(36, -26)
+  ctx.lineTo(40, -36)
+  ctx.lineTo(43, -25)
+  ctx.moveTo(25, -27)
+  ctx.lineTo(24, -37)
+  ctx.lineTo(31, -26)
+  ctx.fill()
+  ctx.fillStyle = '#503c37'
+  ctx.beginPath()
+  ctx.arc(35, -17, 1.6, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.strokeStyle = '#886d5a'
+  ctx.lineWidth = 3
+  ctx.beginPath()
+  ctx.moveTo(-22, 7)
+  ctx.lineTo(-24, 21 + bob)
+  ctx.moveTo(-9, 8)
+  ctx.lineTo(-8, 21 - bob)
+  ctx.moveTo(13, 7)
+  ctx.lineTo(16, 21 + bob)
+  ctx.moveTo(25, -2)
+  ctx.lineTo(28, 17 - bob)
+  ctx.stroke()
+  ctx.strokeStyle = '#b88e68'
+  ctx.lineWidth = 4
+  ctx.beginPath()
+  ctx.moveTo(-31, -10)
+  ctx.quadraticCurveTo(-47, -5, -43, 7)
+  ctx.stroke()
+  ctx.fillStyle = '#a22c45'
+  ctx.fillRect(-15, -19, 40, 4)
+  ctx.fillStyle = '#f5c542'
+  ctx.fillRect(-12, -20, 3, 5)
+  ctx.fillRect(15, -20, 3, 5)
+  // Groom seated beneath the ceremonial umbrella.
+  ctx.fillStyle = '#973c60'
+  ctx.fillRect(-3, -45, 17, 29)
+  ctx.fillStyle = '#f4c656'
+  ctx.fillRect(2, -44, 4, 26)
+  ctx.fillStyle = '#d69a72'
+  ctx.beginPath()
+  ctx.arc(5, -51, 7, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#f2d36e'
+  ctx.beginPath()
+  ctx.moveTo(-22, -50)
+  ctx.quadraticCurveTo(4, -82, 31, -50)
+  ctx.closePath()
+  ctx.fill()
+  ctx.strokeStyle = '#a82e47'
+  ctx.lineWidth = 4
+  ctx.beginPath()
+  ctx.moveTo(5, -50)
+  ctx.lineTo(5, -85)
+  ctx.stroke()
+  ctx.fillStyle = '#c34350'
+  ctx.beginPath()
+  ctx.arc(5, -87, 30, Math.PI, Math.PI * 2)
+  ctx.fill()
+  ctx.strokeStyle = '#f5c542'
+  ctx.lineWidth = 2
+  ctx.beginPath()
+  ctx.arc(5, -87, 30, Math.PI, Math.PI * 2)
+  ctx.stroke()
+  ctx.restore()
+}
+
+function drawIntroVehicle(ctx: CanvasRenderingContext2D, x: number, y: number, color: string, kind: 'auto' | 'car') {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.fillStyle = 'rgba(56,35,27,.3)'
+  ctx.beginPath()
+  ctx.ellipse(0, 10, kind === 'auto' ? 65 : 56, 10, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = color
+  if (kind === 'auto') {
+    ctx.beginPath()
+    ctx.moveTo(-53, 0)
+    ctx.lineTo(-39, -29)
+    ctx.lineTo(20, -29)
+    ctx.lineTo(55, -1)
+    ctx.lineTo(60, 9)
+    ctx.lineTo(-58, 9)
+    ctx.closePath()
+    ctx.fill()
+  } else {
+    ctx.beginPath()
+    ctx.moveTo(-51, 1)
+    ctx.lineTo(-35, -20)
+    ctx.lineTo(24, -20)
+    ctx.lineTo(49, -2)
+    ctx.lineTo(55, 9)
+    ctx.lineTo(-55, 9)
+    ctx.closePath()
+    ctx.fill()
+  }
+  ctx.fillStyle = kind === 'auto' ? '#293746' : '#90c6a0'
+  ctx.fillRect(-29, -24, 45, 19)
+  ctx.fillRect(20, -18, 22, 14)
+  ctx.fillStyle = '#26262a'
+  ctx.beginPath()
+  ctx.arc(-34, 9, 9, 0, Math.PI * 2)
+  ctx.arc(37, 9, 9, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#d5c9a7'
+  ctx.beginPath()
+  ctx.arc(-34, 9, 4, 0, Math.PI * 2)
+  ctx.arc(37, 9, 4, 0, Math.PI * 2)
+  ctx.fill()
+  if (kind === 'auto') {
+    ctx.fillStyle = '#25282b'
+    ctx.fillRect(-55, -4, 8, 8)
+    ctx.fillStyle = '#f5df79'
+    ctx.fillRect(49, -2, 6, 5)
+  }
+  ctx.restore()
+}
+
+export function renderIntro(canvas: HTMLCanvasElement, state: GameState, elapsed: number) {
+  const ctx = canvas.getContext('2d')!
+  const scaleX = canvas.width / WORLD_WIDTH
+  const scaleY = canvas.height / WORLD_HEIGHT
+  ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0)
+  ctx.save()
+  ctx.globalAlpha = Math.max(0, Math.min(1, (5.5 - elapsed) / .5))
+  const theme = getTheme(state)
+  const sky = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT)
+  sky.addColorStop(0, theme === 'mixer' ? '#edba78' : '#efab73')
+  sky.addColorStop(.52, theme === 'fest' ? '#f5cf90' : '#f9d49a')
+  sky.addColorStop(1, '#c98858')
+  ctx.fillStyle = sky
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT)
+
+  const parallax = Math.sin(elapsed * .55) * 5
+  const leftColor = theme === 'wedding' ? '#62867a' : theme === 'fest' ? '#9a5245' : '#567475'
+  const rightColor = theme === 'wedding' ? '#bb8066' : theme === 'fest' ? '#a85648' : '#698280'
+  ctx.fillStyle = leftColor
+  ctx.beginPath()
+  ctx.moveTo(0, 0); ctx.lineTo(245 + parallax, 0); ctx.lineTo(245 + parallax, 410); ctx.lineTo(0, 475); ctx.closePath(); ctx.fill()
+  ctx.fillStyle = rightColor
+  ctx.beginPath()
+  ctx.moveTo(WORLD_WIDTH, 0); ctx.lineTo(710 - parallax, 0); ctx.lineTo(710 - parallax, 410); ctx.lineTo(WORLD_WIDTH, 475); ctx.closePath(); ctx.fill()
+  for (let row = 0; row < 5; row++) {
+    for (let column = 0; column < 3; column++) {
+      ctx.fillStyle = theme === 'mixer' ? 'rgba(202,239,222,.38)' : 'rgba(255,222,171,.32)'
+      ctx.fillRect(22 + column * 65 + parallax * .4, 38 + row * 67, 35, 39)
+      ctx.fillRect(748 + column * 65 - parallax * .4, 38 + row * 67, 35, 39)
+    }
+  }
+  ctx.fillStyle = '#b57a51'
+  ctx.beginPath()
+  ctx.moveTo(0, 414); ctx.lineTo(WORLD_WIDTH, 414); ctx.lineTo(WORLD_WIDTH, WORLD_HEIGHT); ctx.lineTo(0, WORLD_HEIGHT); ctx.closePath(); ctx.fill()
+  ctx.fillStyle = 'rgba(255,232,186,.28)'
+  ctx.beginPath()
+  ctx.moveTo(340, 414); ctx.lineTo(620, 414); ctx.lineTo(850, WORLD_HEIGHT); ctx.lineTo(90, WORLD_HEIGHT); ctx.closePath(); ctx.fill()
+
+  drawTree(ctx, 55 + parallax, 386, 1.23)
+  drawTree(ctx, WORLD_WIDTH - 58 - parallax, 390, 1.15, theme === 'wedding' || theme === 'mixer')
+  drawArch(ctx, 6.9 * TILE_SIZE, 104, 6.2 * TILE_SIZE, theme === 'wedding' ? 'SHUBH MANGAL WEDDINGS' : theme === 'fest' ? 'CAMPUS FEST' : 'NORTHSTAR TECH MIXER',
+    theme === 'wedding' ? ['#a72f42', '#f7bc42', '#722340'] : theme === 'fest' ? ['#a94839', '#f4c548', '#702d4d'] : ['#355766', '#f3bd55', '#203b51'])
+
+  if (theme === 'fest') {
+    const flags = ['#e95157', '#f5c542', '#58a878', '#658ed0', '#bd68a0']
+    ctx.strokeStyle = '#64443d'
+    ctx.beginPath(); ctx.moveTo(40, 70); ctx.quadraticCurveTo(WORLD_WIDTH / 2, 116, WORLD_WIDTH - 40, 70); ctx.stroke()
+    for (let i = 0; i < 21; i++) {
+      const x = 42 + i * 44
+      const y = 70 + Math.sin(x / WORLD_WIDTH * Math.PI) * 35
+      const sway = Math.sin(elapsed * 3 + i) * 3
+      ctx.fillStyle = flags[i % flags.length]
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 24, y + 1); ctx.lineTo(x + 12 + sway, y + 22); ctx.closePath(); ctx.fill()
+    }
+  }
+
+  if (theme === 'wedding') drawIntroHorse(ctx, 490, 378, elapsed)
+  if (theme === 'mixer') {
+    ctx.fillStyle = '#68452f'
+    ctx.fillRect(86, 374, 92, 48)
+    ctx.fillStyle = '#e2a247'
+    ctx.fillRect(80, 366, 104, 13)
+    ctx.fillStyle = '#fff0c8'
+    ctx.font = '700 8px "Courier New", monospace'
+    ctx.textAlign = 'center'
+    ctx.fillText('COFFEE', 132, 390)
+    ctx.fillStyle = '#564335'
+    ctx.fillRect(105, 398, 10, 15)
+    ctx.fillRect(151, 398, 10, 15)
+    ctx.fillStyle = '#263d47'
+    ctx.fillRect(110, 367, 12, 10)
+    ctx.fillRect(137, 367, 12, 10)
+  }
+
+  const crowdColors = theme === 'wedding'
+    ? ['#c24162', '#378c80', '#edaa3e', '#6656a8', '#bd5360', '#39777b', '#a769b5', '#d2873c', '#348c69', '#e57d50']
+    : theme === 'fest'
+      ? ['#e87643', '#568bc4', '#a34fa4', '#3f9c7d', '#dbb83d', '#e26469', '#4b83ad', '#bd5d85', '#dd8b3f', '#55a875']
+      : ['#578991', '#d59a50', '#667fa2', '#a36175', '#458e78', '#d07e49', '#4e86a2', '#aa698b', '#d3ac51', '#568f70']
+  for (let i = 0; i < 10; i++) {
+    const x = 205 + i * 60
+    const y = 433 + Math.sin(i * 2 + elapsed * 1.5) * 4
+    drawIntroPerson(ctx, x, y, crowdColors[i], elapsed, i, .9 + (i % 3) * .06, theme === 'mixer' && [2, 5, 8].includes(i))
+  }
+
+  if (theme === 'wedding') {
+    drawIntroVehicle(ctx, 89, 602, '#efb92f', 'auto')
+    drawIntroVehicle(ctx, 865, 594, '#55a96c', 'car')
+  } else if (theme === 'fest') {
+    drawIntroVehicle(ctx, 89, 602, '#e3a23d', 'auto')
+    drawIntroVehicle(ctx, 865, 594, '#497aaf', 'car')
+  } else {
+    drawIntroVehicle(ctx, 89, 602, '#d3a05a', 'auto')
+    drawIntroVehicle(ctx, 865, 594, '#728a82', 'car')
+  }
+
+  const approach = Math.max(0, Math.min(1, (elapsed - .45) / 3.7))
+  const eased = approach * approach * (3 - 2 * approach)
+  const heroX = 124 + eased * 250
+  drawIntroPerson(ctx, heroX, 540, '#38a8bf', elapsed, 12, 1.55)
+  if (theme === 'wedding') {
+    const sweat = Math.max(0, Math.min(1, (elapsed - .7) / 4.1))
+    for (let i = 0; i < 2; i++) {
+      const dropY = 500 - sweat * 14 + Math.sin(elapsed * 6 + i * Math.PI) * 2
+      ctx.fillStyle = 'rgba(116,204,226,.9)'
+      ctx.beginPath()
+      ctx.ellipse(heroX + (i ? 12 : -13), dropY, 2.2, 4, .3, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+
+  const bubbleText = theme === 'wedding'
+    ? 'ARRE BETA! COME MEET EVERYONE!'
+    : theme === 'fest'
+      ? 'BRO! JOIN OUR CLUB + PLACEMENT PREP!'
+      : 'GOT 5 MINS FOR MY AI PITCH?!'
+  const bubbleWidth = theme === 'fest' ? 390 : 354
+  const bubbleX = (WORLD_WIDTH - bubbleWidth) / 2
+  const bubbleY = 226
+  ctx.fillStyle = 'rgba(61,41,43,.2)'
+  ctx.beginPath(); ctx.roundRect(bubbleX + 3, bubbleY + 5, bubbleWidth, 39, 10); ctx.fill()
+  ctx.fillStyle = '#fff2d5'
+  ctx.beginPath(); ctx.roundRect(bubbleX, bubbleY, bubbleWidth, 39, 10); ctx.fill()
+  ctx.strokeStyle = '#d66c61'
+  ctx.lineWidth = 2
+  ctx.stroke()
+  ctx.fillStyle = '#4d3440'
+  ctx.font = '800 13px "Courier New", monospace'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(bubbleText, WORLD_WIDTH / 2, bubbleY + 20, bubbleWidth - 20)
+  ctx.textBaseline = 'alphabetic'
+  ctx.textAlign = 'left'
+
+  const battery = theme === 'wedding' ? Math.round(100 - 8 * Math.max(0, Math.min(1, (elapsed - .5) / 4.6))) : 100
+  ctx.fillStyle = 'rgba(27,35,71,.94)'
+  ctx.beginPath(); ctx.roundRect(24, 22, 210, 54, 8); ctx.fill()
+  ctx.strokeStyle = '#f5c542'; ctx.lineWidth = 2; ctx.stroke()
+  ctx.fillStyle = '#f5dc8e'
+  ctx.font = '700 9px "Courier New", monospace'
+  ctx.fillText('SOCIAL BATTERY', 38, 42)
+  ctx.fillStyle = '#f9efd6'
+  ctx.fillRect(39, 51, 145, 10)
+  ctx.fillStyle = '#efb94f'
+  ctx.fillRect(41, 53, 141 * battery / 100, 6)
+  ctx.fillStyle = '#fff3d4'
+  ctx.font = '800 12px "Courier New", monospace'
+  ctx.fillText(`${battery}%`, 190, 60)
+
+  ctx.fillStyle = 'rgba(27,35,71,.8)'
+  ctx.fillRect(0, WORLD_HEIGHT - 25, WORLD_WIDTH, 25)
+  ctx.fillStyle = '#fff1cb'
+  ctx.font = '700 9px "Courier New", monospace'
+  ctx.textAlign = 'center'
+  ctx.fillText(theme === 'wedding' ? 'THE GRAND BALLROOM · FAMILY WEDDING' : theme === 'fest' ? 'SUNSET CAMPUS QUAD · COLLEGE FEST' : 'NORTHSTAR INNOVATION HUB · TECH MIXER', WORLD_WIDTH / 2, WORLD_HEIGHT - 9)
+  ctx.textAlign = 'left'
+  ctx.restore()
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
 }
 
 export function renderGame(

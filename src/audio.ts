@@ -56,6 +56,27 @@ export class AudioSystem {
     this.anxiousGain.gain.setTargetAtTime(anxious ? 0.018 : 0.0001, now, anxious ? 0.07 : 0.18)
   }
 
+  playIntroChord() {
+    this.start()
+    if (this.muted || !this.context || !this.master) return
+    const now = this.context.currentTime
+    const chordGain = this.context.createGain()
+    chordGain.gain.setValueAtTime(0.0001, now)
+    chordGain.gain.linearRampToValueAtTime(0.12, now + 0.18)
+    chordGain.gain.setTargetAtTime(0.0001, now + 2.4, 0.65)
+    chordGain.connect(this.master)
+    for (const [index, frequency] of [392, 494, 587, 784].entries()) {
+      const tone = this.context.createOscillator()
+      tone.type = index === 3 ? 'sine' : 'triangle'
+      tone.frequency.value = frequency
+      const voiceGain = this.context.createGain()
+      voiceGain.gain.value = index === 3 ? 0.24 : 0.17
+      tone.connect(voiceGain).connect(chordGain)
+      tone.start(now + index * 0.035)
+      tone.stop(now + 4)
+    }
+  }
+
   toggle() {
     this.muted = !this.muted
     if (this.context && this.master) {

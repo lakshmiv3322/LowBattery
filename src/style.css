@@ -647,6 +647,46 @@ button { font: inherit; cursor: pointer; }
   .shell:not(.playing) #rotate-hint { display: none; }
 }
 
+#intro-skip {
+  display: none;
+  position: absolute;
+  z-index: 10;
+  top: calc(var(--hud-height) + 12px);
+  right: max(16px, env(safe-area-inset-right));
+  min-width: 130px;
+  min-height: 46px;
+  padding: 8px 12px;
+  border: 2px solid #f5c542;
+  border-radius: 7px;
+  background: linear-gradient(145deg, #1b2347, #101831);
+  color: #fff3d4;
+  box-shadow: 0 4px 0 #805c2b, 0 7px 16px rgba(0,0,0,.32), inset 0 1px rgba(255,255,255,.1);
+  font: 10px "Press Start 2P", "Lucida Console", "Courier New", monospace;
+  letter-spacing: .5px;
+  touch-action: manipulation;
+}
+#intro-skip kbd {
+  margin-left: 5px;
+  padding: 4px 5px;
+  border: 1px solid #ffe28a;
+  border-radius: 3px;
+  background: #f5c542;
+  color: #1b2347;
+  font: 8px "Press Start 2P", "Lucida Console", "Courier New", monospace;
+}
+.shell.intro-phase .hud { visibility: hidden; }
+.shell.intro-phase #intro-skip { display: block; }
+@media (max-width: 700px), (pointer: coarse) {
+  #intro-skip {
+    top: calc(var(--hud-height) + 8px);
+    right: max(12px, env(safe-area-inset-right));
+    min-width: 142px;
+    min-height: 54px;
+    padding: 10px 12px;
+    font-size: 11px;
+  }
+}
+
 /* Chunky arcade panels with a readable local-font fallback. */
 :root {
   font-family: "Press Start 2P", "Lucida Console", "Courier New", monospace;
