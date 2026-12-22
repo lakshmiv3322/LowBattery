@@ -1,10 +1,10 @@
 import './style.css'
-import { createInitialState, exitDistanceInSteps, stepGame, worldSize } from './game'
-import type { GameState } from './game'
-import { levels } from './levelSchema'
+import { createInitialState, exitDistanceInSteps, stepGame, worldSize, ROUND_SECONDS } from './game'
+import type { GameMode, GameState } from './game'
+import { createDailyLevel, getIstDateString, levels } from './levelSchema'
 import { renderGame } from './render'
 import { AudioSystem } from './audio'
-import { getDailyLeaderboard, getLocalLeaderboard, saveLocalScore, submitDailyScore } from './network'
+import { getLeaderboard, submitScore } from './network'
 import { saveBestScore } from './scores'
 import type { HostAdaptation, HostMemory, HostTelemetry } from '../shared/aiHost'
 
@@ -27,6 +27,17 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
       <div class="eyebrow">A GAME ABOUT BEING A PERSON IN A ROOM</div>
       <h1>LOW<br><em>BATTERY</em></h1>
       <p class="tagline">Find the moments that feel like you.<br>Leave when you need to.</p>
+      <div class="place-label">CHOOSE YOUR GATHERING</div>
+      <div class="mode-row" role="radiogroup" aria-label="Game mode">
+        <button class="mode active" data-mode="daily" role="radio" aria-checked="true">
+          <b>DAILY GATHERING</b><small>Shared map · AI off</small>
+        </button>
+        <button class="mode" data-mode="overstimulated" role="radio" aria-checked="false">
+          <b>OVERSTIMULATED</b><small>Host remembers 10 runs</small>
+        </button>
+      </div>
+      <div id="daily-date" class="place-description"></div>
+      <div id="place-picker" class="hidden">
       <div class="place-label">CHOOSE YOUR PLACE</div>
       <div class="place-row">
         ${levels.map((level, index) => `<button class="place${index === 0 ? ' active' : ''}" data-level="${level.id}" aria-pressed="${index === 0}">
@@ -34,6 +45,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
         </button>`).join('')}
       </div>
       <div id="place-description" class="place-description">${levels[0].description}</div>
+      </div>
       <button id="start" class="primary" type="button">ENTER THE ROOM <span>→</span></button>
       <div class="how-lines">
         <p><i>01</i> Small-talk cones drain your battery fast. Walls block their view.</p>
@@ -47,6 +59,12 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
       <div class="eyebrow" id="message-eyebrow">QUIET EXIT</div>
       <h2 id="message-title">YOU LEFT ON YOUR TERMS</h2>
       <p id="message-copy"></p>
+      <form id="score-form" class="score-form hidden">
+        <label for="nickname">NICKNAME</label>
+        <input id="nickname" name="nickname" minlength="2" maxlength="16" required autocomplete="nickname" value="PLAYER" />
+        <button class="score-submit" type="submit">SAVE SCORE</button>
+        <span id="score-status" aria-live="polite"></span>
+      </form>
       <button id="heatmap-toggle" class="heatmap-toggle" type="button" aria-pressed="false">SHOW RUN HEATMAP</button>
       <div class="message-actions">
         <button id="restart" class="primary" type="button">TRY AGAIN <span>R</span></button>
@@ -87,14 +105,26 @@ const message = document.querySelector<HTMLElement>('#message')!
 const info = document.querySelector<HTMLElement>('#info')!
 const audio = new AudioSystem()
 let selectedLevel = levels[0]
+let gameMode: GameMode = 'daily'
+let dailyDateIst = getIstDateString()
 let state: GameState = createInitialState(selectedLevel)
 let lastTime = performance.now()
 let running = false
 let generation = 0
 let latestCompletedRunId = ''
 let showHeatmap = false
+let leaderboardRequestId = 0
 let moodSignature = ''
 const hostAdaptations = new Map<string, HostAdaptation>()
+
+shell.classList.add('daily-mode')
+document.querySelector('#daily-date')!.textContent = `TODAY'S SHARED MAP · ${dailyDateIst} IST`
+try {
+  const savedNickname = localStorage.getItem('low-battery-nickname')
+  if (savedNickname) document.querySelector<HTMLInputElement>('#nickname')!.value = savedNickname
+} catch {
+  // Nickname persistence is optional; the form remains usable.
+}
 
 function updateAudioMood(roomEnergy: number, anxious: boolean, quiet: boolean) {
   const signature = `${roomEnergy}:${anxious}:${quiet}`
@@ -103,20 +133,40 @@ function updateAudioMood(roomEnergy: number, anxious: boolean, quiet: boolean) {
   audio.updateMood(roomEnergy, anxious, quiet)
 }
 
-function readHostMemory(levelId: string): HostMemory {
+function readHostMemory(): HostMemory {
   try {
-    const raw = localStorage.getItem(`low-battery-host-memory:${levelId}`)
-    if (!raw) return { lastCounters: [] }
+    const raw = localStorage.getItem('low-battery-host-memory:overstimulated')
+    if (!raw) return { lastCounters: [], runs: [] }
     const parsed: unknown = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object') return { lastCounters: [] }
+    if (!parsed || typeof parsed !== 'object') return { lastCounters: [], runs: [] }
     const counters = (parsed as { lastCounters?: unknown }).lastCounters
+    const runs = (parsed as { runs?: unknown }).runs
     return {
       lastCounters: Array.isArray(counters)
-        ? counters.filter((item): item is string => typeof item === 'string').slice(-3)
+        ? counters.filter((item): item is string => typeof item === 'string').slice(-10)
         : [],
+      runs: Array.isArray(runs) ? runs.slice(-10) as NonNullable<HostMemory['runs']> : [],
     }
   } catch {
-    return { lastCounters: [] }
+    return { lastCounters: [], runs: [] }
+  }
+}
+
+function appendHostRun(memory: HostMemory, telemetry: HostTelemetry): HostMemory {
+  const topTiles = telemetry.pathHeatmap.flatMap((row, y) => row.map((count, x) => ({ count, point: [x, y] as [number, number] })))
+    .filter((entry) => entry.count > 0)
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 5)
+    .map((entry) => entry.point)
+  return {
+    lastCounters: memory.lastCounters.slice(-10),
+    runs: [...(memory.runs ?? []), {
+      favoriteQuietZone: telemetry.favoriteQuietZone,
+      firstMoveDirection: telemetry.firstMoveDirection,
+      counterWorked: telemetry.previousCounterWorked,
+      outcome: telemetry.outcome,
+      topTiles,
+    }].slice(-10),
   }
 }
 
@@ -160,12 +210,18 @@ function runTelemetrySnapshot(runState: GameState): HostTelemetry {
 
 async function requestHost(runState: GameState, token: number) {
   const telemetry = runTelemetrySnapshot(runState)
+  const memory = appendHostRun(readHostMemory(), telemetry)
+  try {
+    localStorage.setItem('low-battery-host-memory:overstimulated', JSON.stringify(memory))
+  } catch {
+    // The host can still adapt to the current run if persistent memory is unavailable.
+  }
   document.querySelector('#host-status')!.textContent = 'HOST THINKING'
   try {
     const response = await fetch('/api/host', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ telemetry, memory: readHostMemory(runState.level.id) }),
+      body: JSON.stringify({ telemetry, memory }),
       signal: AbortSignal.timeout(26000),
     })
     if (!response.ok) throw new Error(`Host returned HTTP ${response.status}`)
@@ -174,10 +230,9 @@ async function requestHost(runState: GameState, token: number) {
       || latestCompletedRunId !== telemetry.runId || result.runId !== telemetry.runId) return
     if (result.status !== 'VERIFIED' && result.status !== 'FALLBACK') throw new Error('Host response has an invalid validation status')
     hostAdaptations.set(runState.level.id, result)
-    const oldMemory = readHostMemory(runState.level.id)
-    const lastCounters = [...oldMemory.lastCounters, result.counter].slice(-3)
+    const lastCounters = [...memory.lastCounters, result.counter].slice(-10)
     try {
-      localStorage.setItem(`low-battery-host-memory:${runState.level.id}`, JSON.stringify({ lastCounters }))
+      localStorage.setItem('low-battery-host-memory:overstimulated', JSON.stringify({ ...memory, lastCounters }))
       localStorage.setItem(`low-battery-host-adaptation:${runState.level.id}`, JSON.stringify(result))
     } catch {
       // The in-memory adaptation still works if browser storage is unavailable.
@@ -209,17 +264,25 @@ function resizeCanvas() {
   canvas.height = Math.round(worldSize.height * pixelRatio)
 }
 window.addEventListener('resize', resizeCanvas)
+window.visualViewport?.addEventListener('resize', resizeCanvas)
 resizeCanvas()
 
 function begin() {
   generation++
-  state = createInitialState(selectedLevel, restoreHostAdaptation(selectedLevel.id))
+  dailyDateIst = getIstDateString()
+  document.querySelector('#daily-date')!.textContent = `TODAY'S SHARED MAP · ${dailyDateIst} IST`
+  const runLevel = gameMode === 'daily' ? createDailyLevel(dailyDateIst) : selectedLevel
+  const adaptation = gameMode === 'overstimulated' ? restoreHostAdaptation(runLevel.id) : null
+  state = createInitialState(runLevel, adaptation, undefined, gameMode)
   running = true
   showHeatmap = false
   shell.classList.remove('show-heatmap')
+  shell.classList.toggle('daily-mode', gameMode === 'daily')
   document.querySelector('#heatmap-toggle')!.setAttribute('aria-pressed', 'false')
   document.querySelector('#heatmap-toggle')!.textContent = 'SHOW RUN HEATMAP'
   updateHostLog(state.adaptation)
+  document.querySelector('#score-form')!.classList.add('hidden')
+  document.querySelector('#score-status')!.textContent = ''
   shell.classList.remove('finished')
   shell.classList.add('playing')
   menu.classList.add('hidden')
@@ -236,6 +299,8 @@ function showMenu() {
   shell.classList.remove('show-heatmap')
   running = false
   shell.classList.remove('playing')
+  shell.classList.remove('finished', 'show-heatmap')
+  shell.classList.toggle('daily-mode', gameMode === 'daily')
   state = createInitialState(selectedLevel)
   menu.classList.remove('hidden')
   message.classList.add('hidden')
@@ -260,28 +325,58 @@ function endRun() {
       ? `THE ROOM CLOSED WITH ${Math.round(state.score).toLocaleString()} JOY UNBANKED. ${collected} genuine moments · ${state.nearMissCount} boundaries held.`
       : `BURNED OUT ${exitDistanceInSteps(state)} STEPS FROM THE EXIT WITH ${Math.round(state.score).toLocaleString()} JOY. ${collected} genuine moments · unbanked Joy forfeited.`
   document.querySelector('#message-copy')!.textContent = resultCopy
+  document.querySelector('#score-form')!.classList.toggle('hidden', !escaped)
+  document.querySelector('#score-status')!.textContent = ''
   message.classList.remove('hidden')
-  void requestHost(state, generation)
-  if (escaped) {
-    if (state.level.id === levels[0].id) saveLocalScore(state.bankedScore)
-    void submitDailyScore(state.bankedScore)
-  }
+  if (gameMode === 'overstimulated') void requestHost(state, generation)
   updateAudioMood(0, false, false)
 }
 
 async function openLeaderboard() {
+  const requestId = ++leaderboardRequestId
+  const boardMode = gameMode
   document.querySelector('#info-content')!.innerHTML = `
-    <div class="eyebrow">DAILY GATHERING</div><h2>LEADERBOARD</h2><p class="loading">Listening for the room...</p>
+    <div class="eyebrow">${boardMode === 'daily' ? 'DAILY GATHERING' : 'OVERSTIMULATED'}</div><h2>LEADERBOARD</h2><p class="loading">Listening for the room...</p>
   `
   info.classList.remove('hidden')
-  let rows = await getDailyLeaderboard()
-  if (!rows.length) rows = getLocalLeaderboard()
+  const boardDay = getIstDateString()
+  const rows = await getLeaderboard(boardMode, boardDay)
+  if (requestId !== leaderboardRequestId || boardMode !== gameMode || info.classList.contains('hidden')) return
   const container = document.querySelector('#info-content')!
   container.querySelector('.loading')?.remove()
   container.insertAdjacentHTML('beforeend', rows.length
-    ? rows.map((row, i) => `<div class="leader-row"><b>${String(i + 1).padStart(2, '0')}</b><span>${row.name}</span><strong>${row.score.toLocaleString()}</strong></div>`).join('')
+    ? rows.map((row, i) => `<div class="leader-row"><b>${String(i + 1).padStart(2, '0')}</b><span>${escapeHtml(row.nickname)}</span><strong>${row.score.toLocaleString()}</strong></div>`).join('')
     : '<p class="loading">No scores yet. Make a Quiet Exit to start the board.</p>')
 }
+
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[character]!)
+}
+
+document.querySelectorAll<HTMLButtonElement>('.mode').forEach((button) => {
+  button.addEventListener('click', () => {
+    const nextMode = button.dataset.mode
+    if (nextMode !== 'daily' && nextMode !== 'overstimulated') return
+    gameMode = nextMode
+    generation++
+    leaderboardRequestId++
+    document.querySelectorAll('.mode').forEach((modeButton) => {
+      modeButton.classList.toggle('active', modeButton === button)
+      modeButton.setAttribute('aria-checked', String(modeButton === button))
+    })
+    document.querySelector('#place-picker')!.classList.toggle('hidden', gameMode === 'daily')
+    document.querySelector('#daily-date')!.classList.toggle('hidden', gameMode !== 'daily')
+    shell.classList.toggle('daily-mode', gameMode === 'daily')
+    document.querySelector('#leaderboard')!.textContent = gameMode === 'daily' ? 'DAILY BOARD' : 'OVERSTIMULATED BOARD'
+    updateHostLog(gameMode === 'overstimulated' ? restoreHostAdaptation(selectedLevel.id) : null)
+  })
+})
 
 document.querySelector('#start')!.addEventListener('click', begin)
 document.querySelector('#restart')!.addEventListener('click', begin)
@@ -294,7 +389,33 @@ document.querySelector('#heatmap-toggle')!.addEventListener('click', (event) => 
 })
 document.querySelector('#menu-button')!.addEventListener('click', showMenu)
 document.querySelector('#leaderboard')!.addEventListener('click', openLeaderboard)
-document.querySelector('.close')!.addEventListener('click', () => info.classList.add('hidden'))
+document.querySelector('.close')!.addEventListener('click', () => {
+  leaderboardRequestId++
+  info.classList.add('hidden')
+})
+document.querySelector<HTMLFormElement>('#score-form')!.addEventListener('submit', (event) => {
+  event.preventDefault()
+  if (state.status !== 'escaped') return
+  const formGeneration = generation
+  const input = document.querySelector<HTMLInputElement>('#nickname')!
+  const nickname = input.value.trim()
+  if (!input.reportValidity() || Array.from(nickname).length < 2 || Array.from(nickname).length > 16) return
+  try {
+    localStorage.setItem('low-battery-nickname', nickname)
+  } catch {
+    // Saving a nickname is optional.
+  }
+  document.querySelector('#score-status')!.textContent = 'SAVING…'
+  void submitScore({
+    nickname,
+    mode: state.mode,
+    score: Math.min(1000000, Math.max(0, Math.floor(state.bankedScore))),
+    time_ms: Math.min(ROUND_SECONDS * 1000, Math.max(0, Math.round((ROUND_SECONDS - state.timeLeft) * 1000))),
+  }, dailyDateIst).then((saved) => {
+    if (formGeneration !== generation) return
+    document.querySelector('#score-status')!.textContent = saved ? 'SAVED' : 'SAVED ON THIS DEVICE'
+  })
+})
 
 document.querySelectorAll<HTMLButtonElement>('.place').forEach((button) => {
   button.addEventListener('click', () => {
@@ -302,7 +423,7 @@ document.querySelectorAll<HTMLButtonElement>('.place').forEach((button) => {
     if (!level) throw new Error(`Unknown place selected: ${button.dataset.level}`)
     selectedLevel = level
     generation++
-    updateHostLog(restoreHostAdaptation(level.id))
+    updateHostLog(gameMode === 'overstimulated' ? restoreHostAdaptation(level.id) : null)
     document.querySelectorAll('.place').forEach((place) => {
       place.classList.remove('active')
       place.setAttribute('aria-pressed', 'false')
@@ -332,6 +453,17 @@ window.addEventListener('keydown', (event) => {
   if ((key === 'e' || key === ' ') && !event.repeat) state.interactRequested = true
 })
 window.addEventListener('keyup', (event) => keys.delete(event.key.toLowerCase()))
+window.addEventListener('blur', () => {
+  keys.clear()
+  touchKeys.clear()
+})
+document.addEventListener('visibilitychange', () => {
+  keys.clear()
+  touchKeys.clear()
+  lastTime = performance.now()
+  moodSignature = ''
+  if (document.hidden) updateAudioMood(0, false, false)
+})
 
 document.querySelectorAll<HTMLButtonElement>('#dpad button').forEach((button) => {
   const key = button.getAttribute('data-key')!
@@ -351,7 +483,7 @@ document.querySelector('#interact')!.addEventListener('pointerdown', (event) => 
 function animate(now: number) {
   const dt = Math.min((now - lastTime) / 1000, 0.05)
   lastTime = now
-  if (running) {
+  if (running && !document.hidden) {
     stepGame(state, dt, new Set([...keys, ...touchKeys]), audio)
     document.querySelector('#battery-fill')!.setAttribute('style', `width:${Math.max(0, state.battery)}%`)
     document.querySelector('#battery-value')!.textContent = `${Math.ceil(state.battery)}%`

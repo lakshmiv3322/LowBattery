@@ -196,6 +196,7 @@ button { font: inherit; cursor: pointer; }
   pointer-events: none;
 }
 .shell:not(.playing):not(.finished) .host-log { display: none; }
+.shell.daily-mode #host-log { display: none; }
 .host-log-heading { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .host-log-heading b { color: #ffc18e; font: 700 9px Consolas, monospace; letter-spacing: 1px; }
 .host-log-heading span, .host-log-meta { color: #aeb4cd; font: 8px Consolas, monospace; }
@@ -231,6 +232,52 @@ button { font: inherit; cursor: pointer; }
 .loading { color: #aeb4cd; font: 11px Consolas, monospace; }
 .leader-row { height: 44px; display: grid; grid-template-columns: 42px 1fr auto; align-items: center; border-top: 1px solid rgba(203,209,237,.1); font: 11px Consolas, monospace; }
 .leader-row b { color: #a5ffcf; }
+.score-form {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px auto 0;
+  font: 9px Consolas, monospace;
+}
+.score-form label { color: #aeb4cd; letter-spacing: .8px; }
+.score-form input {
+  width: 120px;
+  min-height: 34px;
+  border: 1px solid rgba(203,209,237,.25);
+  background: #111329;
+  color: #eef0ff;
+  padding: 6px 8px;
+  font: 11px Consolas, monospace;
+}
+.score-submit {
+  min-height: 34px;
+  border: 0;
+  background: #a5ffcf;
+  color: #111329;
+  padding: 0 10px;
+  font: 700 9px Consolas, monospace;
+}
+#score-status { color: #a5ffcf; min-width: 90px; }
+
+.mode-row { display: flex; justify-content: center; gap: 8px; }
+.mode {
+  display: flex;
+  width: 210px;
+  min-height: 52px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  border: 1px solid rgba(203,209,237,.16);
+  background: rgba(17,19,41,.9);
+  color: #e9ecff;
+  padding: 7px 12px;
+  text-align: left;
+}
+.mode b { font-size: 10px; letter-spacing: .6px; }
+.mode small { margin-top: 4px; color: #858dab; font: 8px Consolas, monospace; }
+.mode.active { border-color: #a5ffcf; box-shadow: inset 3px 0 #a5ffcf; }
 
 #dpad, #interact { display: none; }
 @media (max-width: 700px), (pointer: coarse) {
@@ -249,6 +296,9 @@ button { font: inherit; cursor: pointer; }
   .place b { font-size: 10px; }
   .place-number { left: 10px; }
   .menu-overlay { justify-content: flex-start; padding-top: 76px; }
+  .mode { width: min(44vw, 210px); padding: 7px 8px; }
+  .mode b { font-size: 8px; }
+  .mode small { font-size: 7px; }
   .menu-overlay h1 { font-size: clamp(52px, 11vw, 66px); letter-spacing: -5px; }
   .tagline { margin: 12px 0 14px; }
   .how-lines { margin-top: 12px; }

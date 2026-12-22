@@ -10,6 +10,7 @@ export type HostSuggestion = {
 export type HostTelemetry = {
   runId: string
   levelId: string
+  mode: 'daily' | 'overstimulated'
   pathHeatmap: number[][]
   favoriteQuietZone: string | null
   firstMoveDirection: string | null
@@ -20,7 +21,16 @@ export type HostTelemetry = {
   counterTriggered: boolean
   outcome: 'escaped' | 'burned' | 'timed-out'
 }
-export type HostMemory = { lastCounters: string[] }
+export type HostMemory = {
+  lastCounters: string[]
+  runs?: {
+    favoriteQuietZone: string | null
+    firstMoveDirection: string | null
+    counterWorked: boolean | null
+    outcome: HostTelemetry['outcome']
+    topTiles: HostPoint[]
+  }[]
+}
 export type HostAdaptation = HostSuggestion & {
   runId: string
   status: 'VERIFIED' | 'FALLBACK'
@@ -121,6 +131,7 @@ function topVisitedTiles(heatmap: number[][]): HostPoint[] {
 export function validateHostTelemetry(raw: unknown, level: HostLevel): HostTelemetry | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const value = raw as Record<string, unknown>
+  if (value.mode !== 'daily' && value.mode !== 'overstimulated') return null
   if (typeof value.runId !== 'string' || value.runId.length < 8 || value.runId.length > 80) return null
   if (value.levelId !== level.id || !Array.isArray(value.pathHeatmap) || value.pathHeatmap.length !== HEIGHT) return null
   const heatmap: number[][] = []
@@ -144,6 +155,7 @@ export function validateHostTelemetry(raw: unknown, level: HostLevel): HostTelem
   return {
     runId: value.runId,
     levelId: level.id,
+    mode: value.mode,
     pathHeatmap: heatmap,
     favoriteQuietZone: value.favoriteQuietZone as string | null,
     firstMoveDirection: value.firstMoveDirection as string | null,
@@ -244,7 +256,7 @@ export function validateHostSuggestion(
   }
 }
 
-export function fallbackHostSuggestion(level: HostLevel, heatmap: number[][]): HostSuggestion {
+export function fallbackHostSuggestion(level: HostLevel, heatmap: number[][], aggressive = false): HostSuggestion {
   const topTiles = topVisitedTiles(heatmap)
   const safeTiles: HostPoint[] = []
   for (let y = 0; y < HEIGHT; y++) {
@@ -286,8 +298,10 @@ export function fallbackHostSuggestion(level: HostLevel, heatmap: number[][]): H
       .filter((option) => option.path && option.path.length >= 2 && option.coversHotTile)
   })
     .sort((a, b) => a.path!.length - b.path!.length)
-  const route = routeOptions[0]
-  if (!safeVisited.length && !route) {
+  const routes = aggressive
+    ? routeOptions.filter((option, index) => routeOptions.findIndex((candidate) => candidate.id === option.id) === index).slice(0, 3)
+    : routeOptions.slice(0, 1)
+  if (!safeVisited.length && !routes.length) {
     return {
       habit: 'You kept exploring the room.',
       counter: 'The room will give you space this time.',
@@ -301,10 +315,8 @@ export function fallbackHostSuggestion(level: HostLevel, heatmap: number[][]): H
     .filter(([x, y]) => isWalkable(level, x, y) && !isSpecialTile(level, x, y))
     .slice(0, MAX_TRAPS)
   const npcs: HostNpcCounter[] = []
-  if (route) {
-    npcs.push({ id: route.id, waypoints: route.waypoints })
-  }
-  const traps = safeTraps.slice(0, 2)
+  for (const route of routes) npcs.push({ id: route.id, waypoints: route.waypoints })
+  const traps = safeTraps.slice(0, aggressive ? MAX_TRAPS : 2)
   if (!traps.length && !npcs.length) {
     return {
       habit: 'You kept exploring the room.',

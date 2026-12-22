@@ -11,6 +11,7 @@ import type { LevelDefinition, Moment, Patrol, PulseHazard, TilePoint } from './
 import type { HostAdaptation, HostTelemetry } from '../shared/aiHost.ts'
 
 export type Vec = { x: number; y: number }
+export type GameMode = 'daily' | 'overstimulated'
 export type GameStatus = 'playing' | 'escaped' | 'burned' | 'timed-out'
 export type Person = Vec & {
   name: string
@@ -30,6 +31,7 @@ export type Particle = Vec & {
 }
 export type GameState = {
   level: LevelDefinition
+  mode: GameMode
   player: Vec
   battery: number
   score: number
@@ -133,9 +135,15 @@ function createRunId() {
   return globalThis.crypto?.randomUUID?.() ?? `run-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-export function createInitialState(level: LevelDefinition, adaptation: HostAdaptation | null = null, runId = createRunId()): GameState {
+export function createInitialState(
+  level: LevelDefinition,
+  adaptation: HostAdaptation | null = null,
+  runId = createRunId(),
+  mode: GameMode = 'overstimulated',
+): GameState {
   return {
     level,
+    mode,
     player: tileCenter(level.spawn),
     battery: 100,
     score: 0,
@@ -167,6 +175,7 @@ export function createInitialState(level: LevelDefinition, adaptation: HostAdapt
     telemetry: {
       runId,
       levelId: level.id,
+      mode,
       pathHeatmap: Array.from({ length: GRID_HEIGHT }, (_, y) =>
         Array.from({ length: GRID_WIDTH }, (_, x) => x === level.spawn.x && y === level.spawn.y ? 1 : 0)),
       favoriteQuietZone: null,

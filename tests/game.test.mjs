@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { canSeePlayer, createInitialState, exitDistanceInSteps, isHazardActive, stepGame } from '../src/game.ts'
-import { GRID_HEIGHT, GRID_WIDTH, TILE_SIZE, levels } from '../src/levelSchema.ts'
+import { createDailyLevel, getIstDateString, GRID_HEIGHT, GRID_WIDTH, TILE_SIZE, levels } from '../src/levelSchema.ts'
 import { getBestScore, saveBestScore } from '../src/scores.ts'
 import { fallbackHostSuggestion, validateHostSuggestion, validateHostTelemetry } from '../shared/aiHost.ts'
 import hostHandler from '../api/host.ts'
+import scoreHandler from '../api/score.ts'
 
 const silentSound = { play() {} }
 
@@ -32,6 +33,39 @@ test('both handcrafted levels share the 20x14 schema and have connected routes',
     }
     for (const target of destinations) assert.ok(visited.has(`${target.x},${target.y}`), `${level.id} cannot reach ${target.x},${target.y}`)
   }
+})
+
+test('Daily Gathering is deterministic per IST date and its moments, quiet zones, and exit remain reachable', () => {
+  const first = createDailyLevel('2025-01-01')
+  const repeat = createDailyLevel('2025-01-01')
+  const next = createDailyLevel('2025-01-02')
+  assert.deepEqual(first, repeat)
+  assert.notDeepEqual(first, next)
+  assert.equal(first.tiles.length, GRID_HEIGHT)
+  assert.ok(first.tiles.every((row) => row.length === GRID_WIDTH))
+
+  const visited = new Set([`${first.spawn.x},${first.spawn.y}`])
+  const queue = [first.spawn]
+  while (queue.length) {
+    const current = queue.shift()
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x = current.x + dx
+      const y = current.y + dy
+      const key = `${x},${y}`
+      if (x >= 0 && y >= 0 && x < GRID_WIDTH && y < GRID_HEIGHT
+        && first.tiles[y][x] !== '#' && first.tiles[y][x] !== 'T' && !visited.has(key)) {
+        visited.add(key)
+        queue.push({ x, y })
+      }
+    }
+  }
+  for (const point of [...first.moments, first.exit, ...first.quietZones]) {
+    assert.ok(visited.has(`${point.x},${point.y}`))
+  }
+})
+
+test('IST date formatting is stable around UTC midnight', () => {
+  assert.equal(getIstDateString(new Date('2025-02-01T20:00:00.000Z')), '2025-02-02')
 })
 
 test('small-talk vision is blocked by a wall', () => {
@@ -193,6 +227,7 @@ test('AI Host validates strict telemetry and reachable adaptations with hot-tile
   const telemetry = {
     runId: 'run-test-1234',
     levelId: level.id,
+    mode: 'overstimulated',
     pathHeatmap: heatmap,
     favoriteQuietZone: null,
     firstMoveDirection: 'left',
@@ -249,6 +284,7 @@ test('AI Host API returns a validated rule fallback without provider credentials
       telemetry: {
         runId: 'run-api-test-5678',
         levelId: level.id,
+        mode: 'overstimulated',
         pathHeatmap: heatmap,
         favoriteQuietZone: null,
         firstMoveDirection: 'left',
@@ -317,6 +353,7 @@ test('AI Host retries a rejected Gemini counter with the validation reason', asy
       telemetry: {
         runId: 'run-retry-test-9876',
         levelId: level.id,
+        mode: 'overstimulated',
         pathHeatmap: heatmap,
         favoriteQuietZone: null,
         firstMoveDirection: 'left',
@@ -362,4 +399,138 @@ test('moments are collected and interacting at the Quiet Exit banks score', () =
   stepGame(state, 0.016, new Set(), silentSound)
   assert.equal(state.status, 'escaped')
   assert.ok(state.bankedScore >= state.score)
+})
+
+test('AI Host rejects Daily Gathering telemetry so competitive runs cannot adapt', async () => {
+  const level = levels[0]
+  let statusCode = 0
+  const response = {
+    status(code) { statusCode = code; return this },
+    json() {},
+  }
+  await hostHandler({
+    method: 'POST',
+    body: { telemetry: { levelId: level.id, mode: 'daily' } },
+  }, response)
+  assert.equal(statusCode, 400)
+})
+
+test('AI Host handles provider rate limits and malformed JSON with a validated fallback', async () => {
+  const saved = ['GEMINI_API_KEY', 'GROQ_API_KEY'].map((key) => process.env[key])
+  const savedFetch = globalThis.fetch
+  const level = levels[0]
+  const heatmap = Array.from({ length: GRID_HEIGHT }, () => Array(GRID_WIDTH).fill(0))
+  heatmap[5][3] = 4
+  const telemetry = {
+    runId: 'run-provider-fallback-1111',
+    levelId: level.id,
+    mode: 'overstimulated',
+    pathHeatmap: heatmap,
+    favoriteQuietZone: null,
+    firstMoveDirection: 'left',
+    genuineMomentsOrder: [],
+    burnedOutAt: null,
+    previousCounterWorked: null,
+    quietZoneVisits: {},
+    counterTriggered: false,
+    outcome: 'escaped',
+  }
+  const cases = [
+    { name: '429 rate limit', response: { ok: false, status: 429 }, expectedCalls: 2 },
+    {
+      name: 'malformed JSON',
+      response: { ok: true, status: 200, async json() { return { candidates: [{ content: { parts: [{ text: '{bad json' }] } }] } } },
+      expectedCalls: 2,
+    },
+  ]
+  try {
+    for (const item of cases) {
+      process.env.GEMINI_API_KEY = 'test-key'
+      if (item.name === '429 rate limit') process.env.GROQ_API_KEY = 'test-groq-key'
+      else delete process.env.GROQ_API_KEY
+      let calls = 0
+      globalThis.fetch = async () => {
+        calls++
+        return item.response
+      }
+      let statusCode = 0
+      let body
+      const response = {
+        status(code) { statusCode = code; return this },
+        json(value) { body = value },
+      }
+      await hostHandler({ method: 'POST', body: { telemetry, memory: { lastCounters: [], runs: [] } } }, response)
+      assert.equal(statusCode, 200, item.name)
+      assert.equal(body.status, 'FALLBACK', item.name)
+      assert.equal(calls, item.expectedCalls, item.name)
+      assert.equal(validateHostSuggestion(level, body, heatmap).ok, true, item.name)
+    }
+  } finally {
+    globalThis.fetch = savedFetch
+    for (const [index, key] of ['GEMINI_API_KEY', 'GROQ_API_KEY'].entries()) {
+      if (saved[index] === undefined) delete process.env[key]
+      else process.env[key] = saved[index]
+    }
+  }
+})
+
+test('score API validates submissions and uses only the server-side Supabase service key', async () => {
+  const savedUrl = process.env.SUPABASE_URL
+  const savedKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const savedFetch = globalThis.fetch
+  process.env.SUPABASE_URL = 'https://project.supabase.co'
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'server-only-test-key'
+  const requests = []
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, options })
+    return { ok: true, status: 201 }
+  }
+  const invoke = async (body) => {
+    let statusCode = 0
+    let responseBody
+    const response = {
+      status(code) { statusCode = code; return this },
+      json(value) { responseBody = value },
+    }
+    await scoreHandler({ method: 'POST', body }, response)
+    return { statusCode, responseBody }
+  }
+  try {
+    assert.equal((await invoke({ nickname: 'A', mode: 'daily', score: 100, time_ms: 1000 })).statusCode, 400)
+    assert.equal((await invoke({ nickname: 'Valid', mode: 'daily', score: -1, time_ms: 1000 })).statusCode, 400)
+    assert.equal((await invoke({ nickname: 'Valid', mode: 'daily', score: 100, time_ms: 60001 })).statusCode, 400)
+    const result = await invoke({ nickname: 'Valid', mode: 'daily', score: 100, time_ms: 1000 })
+    assert.equal(result.statusCode, 201)
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].options.headers.apikey, 'server-only-test-key')
+    assert.equal(JSON.parse(requests[0].options.body).nickname, 'Valid')
+    assert.match(JSON.parse(requests[0].options.body).day_ist, /^\d{4}-\d{2}-\d{2}$/)
+  } finally {
+    globalThis.fetch = savedFetch
+    if (savedUrl === undefined) delete process.env.SUPABASE_URL
+    else process.env.SUPABASE_URL = savedUrl
+    if (savedKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = savedKey
+  }
+})
+
+test('score API reports missing Supabase configuration for local fallback clients', async () => {
+  const savedUrl = process.env.SUPABASE_URL
+  const savedKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  delete process.env.SUPABASE_URL
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY
+  let statusCode = 0
+  const response = {
+    status(code) { statusCode = code; return this },
+    json() {},
+  }
+  try {
+    await scoreHandler({ method: 'POST', body: { nickname: 'Valid', mode: 'daily', score: 1, time_ms: 1 } }, response)
+  } finally {
+    if (savedUrl === undefined) delete process.env.SUPABASE_URL
+    else process.env.SUPABASE_URL = savedUrl
+    if (savedKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = savedKey
+  }
+  assert.equal(statusCode, 503)
 })
