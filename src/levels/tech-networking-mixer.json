@@ -1,0 +1,50 @@
+{
+  "id": "tech-networking-mixer",
+  "title": "Tech Networking Mixer",
+  "venue": "NORTHSTAR INNOVATION HUB",
+  "description": "Pitch circles pulse on and off. The coatroom is yours.",
+  "tiles": [
+    "####################",
+    "#..................#",
+    "#..................#",
+    "#.....TT......TT...#",
+    "#.....TT......TT...#",
+    "#..................#",
+    "#..TT..........TT..#",
+    "#..TT..........TT..#",
+    "#..................#",
+    "#.....TT......TT...#",
+    "#.....TT......TT...#",
+    "#..................#",
+    "#..................#",
+    "####################"
+  ],
+  "spawn": { "x": 17, "y": 12 },
+  "exit": { "x": 1, "y": 12 },
+  "quietZones": [
+    { "name": "COATROOM", "x": 1, "y": 1, "w": 3, "h": 2 }
+  ],
+  "npcs": [
+    {
+      "name": "PRODUCT LEAD",
+      "waypoints": [{ "x": 2, "y": 4 }, { "x": 2, "y": 8 }, { "x": 2, "y": 11 }, { "x": 2, "y": 4 }]
+    },
+    {
+      "name": "FOUNDER",
+      "waypoints": [{ "x": 10, "y": 2 }, { "x": 12, "y": 2 }, { "x": 12, "y": 5 }, { "x": 10, "y": 5 }]
+    },
+    {
+      "name": "RECRUITER",
+      "waypoints": [{ "x": 17, "y": 3 }, { "x": 17, "y": 7 }, { "x": 17, "y": 11 }, { "x": 14, "y": 11 }]
+    }
+  ],
+  "moments": [
+    { "id": "real-friend-chat", "name": "REAL FRIEND CHAT", "kind": "moment", "x": 5, "y": 2, "points": 250 },
+    { "id": "good-food", "name": "GOOD FOOD", "kind": "moment", "x": 10, "y": 8, "points": 200 },
+    { "id": "quiet-laugh", "name": "QUIET LAUGH", "kind": "moment", "x": 15, "y": 5, "points": 250 },
+    { "id": "core-memory", "name": "CORE MEMORY", "kind": "memory", "x": 10, "y": 1, "points": 1000 }
+  ],
+  "hazards": [
+    { "name": "PITCH CIRCLE", "x": 8, "y": 6, "w": 4, "h": 2, "period": 5, "activeFor": 2.4, "offset": 1.2 }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "id": "family-wedding",
+  "title": "Family Wedding",
+  "venue": "THE GRAND BALLROOM",
+  "description": "A full room, familiar questions, and one quiet balcony.",
+  "tiles": [
+    "####################",
+    "#..................#",
+    "#..................#",
+    "#..TT......TT......#",
+    "#..TT......TT......#",
+    "#..................#",
+    "#....TT......TT....#",
+    "#....TT......TT....#",
+    "#..................#",
+    "#..TT......TT......#",
+    "#..TT......TT......#",
+    "#..................#",
+    "#..................#",
+    "####################"
+  ],
+  "spawn": { "x": 17, "y": 12 },
+  "exit": { "x": 1, "y": 12 },
+  "quietZones": [
+    { "name": "BALCONY", "x": 15, "y": 1, "w": 3, "h": 2 }
+  ],
+  "npcs": [
+    {
+      "name": "AUNT LINDA",
+      "waypoints": [{ "x": 2, "y": 5 }, { "x": 2, "y": 8 }, { "x": 2, "y": 11 }, { "x": 2, "y": 5 }]
+    },
+    {
+      "name": "UNCLE MARK",
+      "waypoints": [{ "x": 8, "y": 2 }, { "x": 10, "y": 2 }, { "x": 10, "y": 5 }, { "x": 8, "y": 5 }]
+    },
+    {
+      "name": "COUSIN JAY",
+      "waypoints": [{ "x": 17, "y": 3 }, { "x": 17, "y": 7 }, { "x": 17, "y": 11 }, { "x": 14, "y": 11 }]
+    }
+  ],
+  "moments": [
+    { "id": "real-friend-chat", "name": "REAL FRIEND CHAT", "kind": "moment", "x": 7, "y": 2, "points": 250 },
+    { "id": "good-food", "name": "GOOD FOOD", "kind": "moment", "x": 8, "y": 8, "points": 200 },
+    { "id": "quiet-laugh", "name": "QUIET LAUGH", "kind": "moment", "x": 16, "y": 9, "points": 250 },
+    { "id": "core-memory", "name": "CORE MEMORY", "kind": "memory", "x": 10, "y": 1, "points": 1000 }
+  ],
+  "hazards": []
+}
