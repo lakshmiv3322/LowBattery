@@ -1,11 +1,11 @@
 import './style.css'
-import { createInitialState, exitDistanceInSteps, stepGame, worldSize, ROUND_SECONDS } from './game'
-import type { GameMode, GameState } from './game'
+import { createInitialState, dailyTwistForDate, exitDistanceInSteps, RUN_TWISTS, stepGame, worldSize, ROUND_SECONDS } from './game'
+import type { GameMode, GameState, RunTwist } from './game'
 import { createDailyLevel, getIstDateString, levels } from './levelSchema'
 import { renderGame } from './render'
 import { AudioSystem } from './audio'
 import { getLeaderboard, submitScore } from './network'
-import { saveBestScore } from './scores'
+import { escapeStars, getBestStars, getDailyStreak, recordDailyWin, saveBestScore, saveBestStars } from './scores'
 import type { HostAdaptation, HostMemory, HostTelemetry } from '../shared/aiHost'
 
 document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
@@ -14,17 +14,22 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
     <header class="hud" aria-label="Game status">
       <div class="brand">LOW <span>BATTERY</span></div>
       <div class="hud-stats">
-        <div class="stat"><small>SOCIAL BATTERY</small><div class="bar"><i id="battery-fill"></i></div><b id="battery-value">100%</b></div>
+        <div class="stat battery-stat"><small>SOCIAL BATTERY</small><div class="battery-readout">
+          <span class="battery-icon" aria-hidden="true"><i id="battery-icon-fill"></i></span>
+          <div class="bar"><i id="battery-fill"></i></div><b id="battery-value">100%</b>
+        </div></div>
         <div class="stat"><small>ROUND</small><b id="time">60</b></div>
         <div class="stat"><small>JOY</small><b id="score">0</b></div>
         <div class="stat"><small>MULTIPLIER</small><b id="multiplier">1.0x</b></div>
         <div class="stat"><small>ROOM ENERGY</small><b id="energy">0 / 3</b></div>
+        <div id="moment-medallions" class="moment-medallions" aria-label="Genuine moments collected"></div>
       </div>
       <button id="mute" class="icon-button" type="button" aria-label="Mute sound">SOUND ON</button>
     </header>
     <div id="rotate-hint" class="rotate-hint">Rotate your phone for landscape play.</div>
 
     <section id="menu" class="overlay menu-overlay">
+      <div class="menu-card">
       <div class="eyebrow">A GAME ABOUT BEING A PERSON IN A ROOM</div>
       <h1>LOW<br><em>BATTERY</em></h1>
       <p class="tagline">Find the moments that feel like you.<br>Leave when you need to.</p>
@@ -47,6 +52,10 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
       </div>
       <div id="place-description" class="place-description">${levels[0].description}</div>
       </div>
+      <aside class="twist-card" id="menu-twist-card" aria-live="polite">
+        <span class="twist-icon" id="menu-twist-icon">✦</span>
+        <span class="twist-copy"><small id="menu-twist-heading">RUN TWIST</small><b id="menu-twist-title">Power Cut</b><span id="menu-twist-description"></span></span>
+      </aside>
       <button id="start" class="primary" type="button">ENTER THE ROOM <span>→</span></button>
       <div class="how-lines">
         <p><i>01</i> Small-talk cones drain your battery fast. Walls block their view.</p>
@@ -54,12 +63,27 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
         <p><i>03</i> Gather genuine moments, then reach the Quiet Exit to bank your score.</p>
       </div>
       <button id="leaderboard" class="menu-link" type="button">AI HOST BOARD</button>
+      </div>
     </section>
 
     <section id="message" class="overlay message hidden" aria-live="polite">
       <div class="eyebrow" id="message-eyebrow">QUIET EXIT</div>
       <h2 id="message-title">YOU LEFT ON YOUR TERMS</h2>
+      <div class="result-ornaments">
+        <div class="result-portrait"><span id="result-face">🙂</span><small>YOUR VIBE</small></div>
+        <div class="result-battery">
+          <small>SOCIAL BATTERY</small>
+          <span class="result-battery-icon"><i id="result-battery-fill"></i></span>
+          <b id="result-battery-value">100%</b>
+        </div>
+      </div>
       <p id="message-copy"></p>
+      <div id="result-stars" class="result-stars hidden" aria-live="polite"></div>
+      <p id="result-streak" class="result-streak hidden"></p>
+      <aside class="twist-card result-twist-card" id="result-twist-card" aria-live="polite">
+        <span class="twist-icon" id="result-twist-icon">✦</span>
+        <span class="twist-copy"><small>NEXT RUN TWIST</small><b id="result-twist-title"></b><span id="result-twist-description"></span></span>
+      </aside>
       <form id="score-form" class="score-form hidden">
         <label for="nickname">NICKNAME</label>
         <input id="nickname" name="nickname" minlength="2" maxlength="16" required autocomplete="nickname" value="PLAYER" />
@@ -67,6 +91,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
         <span id="score-status" aria-live="polite"></span>
       </form>
       <button id="heatmap-toggle" class="heatmap-toggle" type="button" aria-pressed="false">SHOW RUN HEATMAP</button>
+      <div class="copy-score-row"><button id="copy-score" type="button">COPY MY SCORE</button><span id="copy-status" aria-live="polite"></span></div>
       <div class="message-actions">
         <button id="restart" class="primary" type="button">TRY AGAIN <span>R</span></button>
         <button id="menu-button" type="button">CHOOSE PLACE</button>
@@ -126,6 +151,7 @@ const audio = new AudioSystem()
 let selectedLevel = levels[0]
 let gameMode: GameMode = 'overstimulated'
 let dailyDateIst = getIstDateString()
+let queuedTwist: RunTwist = randomRunTwist()
 let state: GameState = createInitialState(selectedLevel)
 let lastTime = performance.now()
 let running = false
@@ -138,6 +164,9 @@ const hostAdaptations = new Map<string, HostAdaptation>()
 const hostRequestSequence = new Map<string, number>()
 const pendingHostRequests = new Set<string>()
 let hostSpeechRemaining = 0
+let momentSignature = ''
+let lastRunStars = 0
+let lastDailyStreak = 0
 
 shell.classList.remove('daily-mode')
 document.querySelector('#daily-date')!.textContent = `TODAY'S SHARED MAP · ${dailyDateIst} IST`
@@ -154,6 +183,42 @@ function updateAudioMood(roomEnergy: number, anxious: boolean, quiet: boolean) {
   moodSignature = signature
   audio.updateMood(roomEnergy, anxious, quiet)
 }
+
+function updateMomentMedallions() {
+  const signature = state.moments.map((moment) => `${moment.id}:${moment.collected}`).join('|')
+  if (signature === momentSignature) return
+  momentSignature = signature
+  const container = document.querySelector<HTMLElement>('#moment-medallions')!
+  container.replaceChildren(...state.moments.map((moment) => {
+    const badge = document.createElement('span')
+    badge.className = `moment-medallion${moment.collected ? ' collected' : ''}${moment.kind === 'memory' ? ' core-memory' : ''}`
+    badge.textContent = moment.kind === 'memory' ? '◆' : '♥'
+    badge.title = moment.name
+    badge.setAttribute('aria-label', `${moment.name}: ${moment.collected ? 'collected' : 'not collected'}`)
+    return badge
+  }))
+}
+updateMomentMedallions()
+
+function randomRunTwist(): RunTwist {
+  const twists = Object.keys(RUN_TWISTS) as RunTwist[]
+  return twists[Math.floor(Math.random() * twists.length)]
+}
+
+function twistForCurrentMode(): RunTwist {
+  return gameMode === 'daily' ? dailyTwistForDate(dailyDateIst) : randomRunTwist()
+}
+
+function updateTwistCards(twist: RunTwist, heading = 'RUN TWIST') {
+  const details = RUN_TWISTS[twist]
+  for (const prefix of ['menu', 'result']) {
+    document.querySelector(`#${prefix}-twist-icon`)!.textContent = details.icon
+    document.querySelector(`#${prefix}-twist-title`)!.textContent = details.title
+    document.querySelector(`#${prefix}-twist-description`)!.textContent = details.description
+  }
+  document.querySelector('#menu-twist-heading')!.textContent = heading
+}
+updateTwistCards(queuedTwist)
 
 function readHostMemory(): HostMemory {
   try {
@@ -379,12 +444,19 @@ window.visualViewport?.addEventListener('resize', resizeCanvas)
 resizeCanvas()
 
 function begin() {
+  const restarting = running
   generation++
   dailyDateIst = getIstDateString()
   document.querySelector('#daily-date')!.textContent = `TODAY'S SHARED MAP · ${dailyDateIst} IST`
   const runLevel = gameMode === 'daily' ? createDailyLevel(dailyDateIst) : selectedLevel
   const adaptation = gameMode === 'overstimulated' ? restoreHostAdaptation(runLevel.id) : null
-  state = createInitialState(runLevel, adaptation, undefined, gameMode)
+  const twist = gameMode === 'daily'
+    ? dailyTwistForDate(dailyDateIst)
+    : restarting ? randomRunTwist() : queuedTwist
+  queuedTwist = gameMode === 'daily' ? dailyTwistForDate(dailyDateIst) : randomRunTwist()
+  updateTwistCards(queuedTwist, 'NEXT RUN TWIST')
+  state = createInitialState(runLevel, adaptation, undefined, gameMode, twist)
+  updateMomentMedallions()
   running = true
   showHeatmap = false
   shell.classList.remove('show-heatmap')
@@ -415,6 +487,10 @@ function showMenu() {
   shell.classList.remove('finished', 'show-heatmap')
   shell.classList.toggle('daily-mode', gameMode === 'daily')
   state = createInitialState(selectedLevel, null, undefined, gameMode)
+  queuedTwist = twistForCurrentMode()
+  updateTwistCards(queuedTwist)
+  momentSignature = ''
+  updateMomentMedallions()
   hostSpeechRemaining = 0
   document.querySelector('#host-speech')!.classList.add('hidden')
   menu.classList.remove('hidden')
@@ -432,6 +508,12 @@ function endRun() {
   document.querySelector('#message-eyebrow')!.textContent = escaped ? 'QUIET EXIT · JOY BANKED' : timedOut ? 'THE GATHERING HAS ENDED' : 'SOCIAL BATTERY EMPTY'
   document.querySelector('#message-title')!.textContent = escaped ? 'YOU LEFT ON YOUR TERMS' : timedOut ? '60 SECONDS IN THE ROOM' : 'THE ROOM GOT TOO LOUD'
   const collected = state.moments.filter((moment) => moment.collected).length
+  lastRunStars = escaped ? escapeStars(collected, state.moments.length, state.battery) : 0
+  if (escaped) saveBestStars(state.level.id, lastRunStars)
+  const bestStars = getBestStars(state.level.id)
+  lastDailyStreak = state.mode === 'daily'
+    ? escaped ? recordDailyWin(dailyDateIst) : getDailyStreak(dailyDateIst)
+    : 0
   const isNewBest = escaped && saveBestScore(state.level.id, state.bankedScore)
   const resultCopy = escaped
     ? `ESCAPED WITH ${Math.round(state.battery)}% BATTERY LEFT${isNewBest ? ' — NEW BEST!' : ''} · ${state.bankedScore.toLocaleString()} JOY BANKED · ${collected} genuine moments · ${state.nearMissCount} boundaries held.`
@@ -439,6 +521,21 @@ function endRun() {
       ? `THE ROOM CLOSED WITH ${Math.round(state.score).toLocaleString()} JOY UNBANKED. ${collected} genuine moments · ${state.nearMissCount} boundaries held.`
       : `BURNED OUT ${exitDistanceInSteps(state)} STEPS FROM THE EXIT WITH ${Math.round(state.score).toLocaleString()} JOY. ${collected} genuine moments · unbanked Joy forfeited.`
   document.querySelector('#message-copy')!.textContent = resultCopy
+  const resultStars = document.querySelector<HTMLElement>('#result-stars')!
+  resultStars.classList.toggle('hidden', !escaped)
+  resultStars.textContent = escaped
+    ? `${'★'.repeat(lastRunStars)}${'☆'.repeat(3 - lastRunStars)}  ${lastRunStars} STAR${lastRunStars === 1 ? '' : 'S'} · BEST ${bestStars}`
+    : ''
+  const resultStreak = document.querySelector<HTMLElement>('#result-streak')!
+  resultStreak.classList.toggle('hidden', state.mode !== 'daily')
+  resultStreak.textContent = state.mode === 'daily'
+    ? `DAILY STREAK · ${lastDailyStreak} DAY${lastDailyStreak === 1 ? '' : 'S'}`
+    : ''
+  document.querySelector('#result-face')!.textContent = escaped ? '🙂' : timedOut ? '😮‍💨' : '😵‍💫'
+  document.querySelector<HTMLElement>('#result-battery-fill')!.style.width = `${Math.max(0, state.battery)}%`
+  document.querySelector('#result-battery-value')!.textContent = `${Math.round(state.battery)}%`
+  document.querySelector('#copy-status')!.textContent = ''
+  updateTwistCards(queuedTwist, 'NEXT RUN TWIST')
   document.querySelector('#score-form')!.classList.toggle('hidden', !escaped)
   document.querySelector('#score-status')!.textContent = ''
   message.classList.remove('hidden')
@@ -478,6 +575,8 @@ document.querySelectorAll<HTMLButtonElement>('.mode').forEach((button) => {
     const nextMode = button.dataset.mode
     if (nextMode !== 'daily' && nextMode !== 'overstimulated') return
     gameMode = nextMode
+    queuedTwist = twistForCurrentMode()
+    updateTwistCards(queuedTwist)
     generation++
     hostContextVersion++
     leaderboardRequestId++
@@ -502,6 +601,20 @@ document.querySelector('#heatmap-toggle')!.addEventListener('click', (event) => 
   const button = event.currentTarget as HTMLButtonElement
   button.setAttribute('aria-pressed', String(showHeatmap))
   button.textContent = showHeatmap ? 'HIDE RUN HEATMAP' : 'SHOW RUN HEATMAP'
+})
+document.querySelector('#copy-score')!.addEventListener('click', async () => {
+  const outcome = state.status === 'escaped'
+    ? `escaped with ${Math.round(state.battery)}% battery and ${state.bankedScore.toLocaleString()} Joy`
+    : `earned ${Math.round(state.score).toLocaleString()} unbanked Joy`
+  const stars = lastRunStars ? ` · ${lastRunStars}/3 stars` : ''
+  const streak = state.mode === 'daily' ? ` · ${lastDailyStreak}-day Daily streak` : ''
+  try {
+    if (!navigator.clipboard) throw new Error('Clipboard access is unavailable')
+    await navigator.clipboard.writeText(`Low Battery — ${state.level.title}: ${outcome}${stars}${streak}`)
+    document.querySelector('#copy-status')!.textContent = 'COPIED!'
+  } catch {
+    document.querySelector('#copy-status')!.textContent = 'COPY UNAVAILABLE'
+  }
 })
 document.querySelector('#menu-button')!.addEventListener('click', showMenu)
 document.querySelector('#leaderboard')!.addEventListener('click', openLeaderboard)
@@ -538,6 +651,8 @@ document.querySelectorAll<HTMLButtonElement>('.place').forEach((button) => {
     const level = levels.find((candidate) => candidate.id === button.dataset.level)
     if (!level) throw new Error(`Unknown place selected: ${button.dataset.level}`)
     selectedLevel = level
+    queuedTwist = twistForCurrentMode()
+    updateTwistCards(queuedTwist)
     generation++
     hostContextVersion++
     updateHostLog(gameMode === 'overstimulated' ? restoreHostAdaptation(level.id) : null)
@@ -602,8 +717,10 @@ function animate(now: number) {
   lastTime = now
   if (running && !document.hidden) {
     stepGame(state, dt, new Set([...keys, ...touchKeys]), audio)
+    updateMomentMedallions()
     document.querySelector('#battery-fill')!.setAttribute('style', `width:${Math.max(0, state.battery)}%`)
     document.querySelector('#battery-value')!.textContent = `${Math.ceil(state.battery)}%`
+    document.querySelector<HTMLElement>('#battery-icon-fill')!.style.height = `${Math.max(0, state.battery)}%`
     document.querySelector('#time')!.textContent = Math.min(60, Math.ceil(state.timeLeft)).toString()
     document.querySelector('#score')!.textContent = Math.floor(state.score).toLocaleString()
     document.querySelector('#multiplier')!.textContent = `${state.joyMultiplier.toFixed(1)}x`

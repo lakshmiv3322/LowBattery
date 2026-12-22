@@ -12,6 +12,13 @@ import type { HostAdaptation, HostTelemetry } from '../shared/aiHost.ts'
 
 export type Vec = { x: number; y: number }
 export type GameMode = 'daily' | 'overstimulated'
+export const RUN_TWISTS = {
+  'power-cut': { title: 'Power Cut', description: 'Dark except around you.', icon: '⚡' },
+  photographer: { title: 'Photographer', description: 'One guest moves faster.', icon: '▣' },
+  'gossip-aunty': { title: 'Gossip Aunty', description: 'Small-talk cones are wider.', icon: '◉' },
+  'free-food': { title: 'Free Food', description: 'Genuine Moments earn extra Joy.', icon: '✦' },
+} as const
+export type RunTwist = keyof typeof RUN_TWISTS
 export type GameStatus = 'playing' | 'escaped' | 'burned' | 'timed-out'
 export type Person = Vec & {
   name: string
@@ -32,6 +39,7 @@ export type Particle = Vec & {
 export type GameState = {
   level: LevelDefinition
   mode: GameMode
+  twist: RunTwist | null
   player: Vec
   battery: number
   score: number
@@ -137,15 +145,29 @@ function createRunId() {
   return globalThis.crypto?.randomUUID?.() ?? `run-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
+export function dailyTwistForDate(day: string): RunTwist {
+  let hash = 2166136261
+  for (const character of day) {
+    hash ^= character.charCodeAt(0)
+    hash = Math.imul(hash, 16777619)
+  }
+  const twists = Object.keys(RUN_TWISTS) as RunTwist[]
+  return twists[(hash >>> 0) % twists.length]
+}
+
 export function createInitialState(
   level: LevelDefinition,
   adaptation: HostAdaptation | null = null,
   runId = createRunId(),
   mode: GameMode = 'overstimulated',
+  twist: RunTwist | null = null,
 ): GameState {
+  const npcs = level.npcs.map((npc, id) => patrolPerson(level, npc, id, adaptation))
+  if (twist === 'photographer' && npcs.length) npcs[0].speed *= 1.45
   return {
     level,
     mode,
+    twist,
     player: tileCenter(level.spawn),
     battery: 100,
     score: 0,
@@ -166,7 +188,7 @@ export function createInitialState(
     nearMissCount: 0,
     quietPulse: 0,
     stepDust: 0,
-    npcs: level.npcs.map((npc, id) => patrolPerson(level, npc, id, adaptation)),
+    npcs,
     moments: level.moments.map((moment) => ({ ...moment, collected: false })),
     particles: [],
     interactRequested: false,
@@ -286,7 +308,7 @@ function rayBlocked(level: LevelDefinition, from: Vec, to: Vec) {
   return false
 }
 
-export function canSeePlayer(level: LevelDefinition, npc: Person, player: Vec, roomEnergy = 0) {
+export function canSeePlayer(level: LevelDefinition, npc: Person, player: Vec, roomEnergy = 0, widerCone = false) {
   const dx = player.x - npc.x
   const dy = player.y - npc.y
   const distance = Math.hypot(dx, dy)
@@ -294,7 +316,7 @@ export function canSeePlayer(level: LevelDefinition, npc: Person, player: Vec, r
   const direction = Math.atan2(dy, dx)
   const facing = Math.atan2(npc.facing.y, npc.facing.x)
   const difference = Math.atan2(Math.sin(direction - facing), Math.cos(direction - facing))
-  const halfAngle = BASE_CONE_HALF_ANGLE + roomEnergy * 0.035
+  const halfAngle = BASE_CONE_HALF_ANGLE + roomEnergy * 0.035 + (widerCone ? 0.18 : 0)
   return Math.abs(difference) <= halfAngle
 }
 
@@ -339,7 +361,8 @@ function collectMoments(state: GameState, sound: Sound) {
     collectedCount++
     state.joyMultiplier = JOY_MULTIPLIERS[Math.min(collectedCount, JOY_MULTIPLIERS.length - 1)]
     state.roomEnergy = Math.min(3, collectedCount)
-    state.score += Math.round(moment.points * state.joyMultiplier)
+    const reward = moment.points * state.joyMultiplier * (state.twist === 'free-food' ? 1.5 : 1)
+    state.score += Math.round(reward)
     state.battery = Math.min(100, state.battery + (moment.kind === 'memory' ? 18 : 8))
     addBurst(state, position, moment.kind === 'memory' ? '#ffd48a' : '#ffe2a8')
     sound.play('connect')
@@ -420,8 +443,9 @@ export function stepGame(state: GameState, dt: number, keys: Set<string>, sound:
 
   const wasExposed = state.inVision || state.pitchActive || state.inAiTrap
   state.quietZone = currentQuietZone(state)
-  state.inVision = !state.quietZone && state.npcs.some((npc) => canSeePlayer(state.level, npc, state.player, state.roomEnergy))
-  for (const npc of state.npcs) npc.seesPlayer = state.inVision && canSeePlayer(state.level, npc, state.player, state.roomEnergy)
+  const widerCone = state.twist === 'gossip-aunty'
+  state.inVision = !state.quietZone && state.npcs.some((npc) => canSeePlayer(state.level, npc, state.player, state.roomEnergy, widerCone))
+  for (const npc of state.npcs) npc.seesPlayer = state.inVision && canSeePlayer(state.level, npc, state.player, state.roomEnergy, widerCone)
   const tile = { x: Math.floor(state.player.x / TILE_SIZE), y: Math.floor(state.player.y / TILE_SIZE) }
   state.pitchActive = state.level.hazards.some((hazard) => hazardIsActive(hazard, state.elapsed) && insideRect(tile, hazard))
   state.inAiTrap = state.aiTraps.some(([x, y]) => x === tile.x && y === tile.y)

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canSeePlayer, createInitialState, exitDistanceInSteps, isHazardActive, stepGame } from '../src/game.ts'
+import { canSeePlayer, createInitialState, dailyTwistForDate, exitDistanceInSteps, isHazardActive, RUN_TWISTS, stepGame } from '../src/game.ts'
 import { createDailyLevel, getIstDateString, GRID_HEIGHT, GRID_WIDTH, TILE_SIZE, levels } from '../src/levelSchema.ts'
-import { getBestScore, saveBestScore } from '../src/scores.ts'
+import { escapeStars, getBestScore, getBestStars, getDailyStreak, recordDailyWin, saveBestScore, saveBestStars } from '../src/scores.ts'
 import { fallbackHostSuggestion, validateHostSuggestion, validateHostTelemetry } from '../shared/aiHost.ts'
 import hostHandler from '../api/host.ts'
 import scoreHandler from '../api/score.ts'
@@ -37,6 +37,17 @@ test('both handcrafted levels share the 20x14 schema and have connected routes',
 
 test('AI Host Mode is the game-state default', () => {
   assert.equal(createInitialState(levels[0]).mode, 'overstimulated')
+})
+
+test('daily twists are date-seeded and twists leave validated level geometry untouched', () => {
+  assert.equal(dailyTwistForDate('2026-12-22'), dailyTwistForDate('2026-12-22'))
+  assert.ok(Object.hasOwn(RUN_TWISTS, dailyTwistForDate('2026-12-22')))
+
+  const normal = createInitialState(levels[0])
+  const photographer = createInitialState(levels[0], null, undefined, 'overstimulated', 'photographer')
+  assert.equal(photographer.npcs[0].speed, normal.npcs[0].speed * 1.45)
+  assert.deepEqual(photographer.level.tiles, levels[0].tiles)
+  assert.equal(photographer.twist, 'photographer')
 })
 
 test('Daily Gathering is deterministic per IST date and its moments, quiet zones, and exit remain reachable', () => {
@@ -172,11 +183,24 @@ test('Room Energy widens small-talk cones and movement kicks up dust', () => {
   }
   assert.equal(canSeePlayer(levels[0], npc, player, 0), false)
   assert.equal(canSeePlayer(levels[0], npc, player, 3), true)
+  assert.equal(canSeePlayer(levels[0], npc, player, 0, true), true)
 
   const state = createInitialState(levels[0])
   state.player = { x: 8.5 * TILE_SIZE, y: 8.5 * TILE_SIZE }
   for (let i = 0; i < 5; i++) stepGame(state, 0.05, new Set(['d']), silentSound)
   assert.ok(state.particles.some((particle) => particle.effect === 'dust'))
+})
+
+test('Free Food grants extra reward points when collecting a Genuine Moment', () => {
+  const regular = createInitialState(levels[0])
+  const freeFood = createInitialState(levels[0], null, undefined, 'overstimulated', 'free-food')
+  for (const state of [regular, freeFood]) {
+    const moment = state.moments[0]
+    state.player = { x: (moment.x + .5) * TILE_SIZE, y: (moment.y + .5) * TILE_SIZE }
+    stepGame(state, .01, new Set(), silentSound)
+  }
+  assert.ok(freeFood.score > regular.score)
+  assert.equal(freeFood.moments[0].collected, true)
 })
 
 test('slipping out of a severe exposure triggers a quarter-second boundary pulse', () => {
@@ -226,6 +250,33 @@ test('best scores persist independently per place and reject non-best runs', () 
   assert.equal(getBestScore('family-wedding'), 1200)
   assert.equal(getBestScore('tech-networking-mixer'), 700)
   delete globalThis.localStorage
+})
+
+test('best stars persist per place and Daily wins track consecutive IST dates', () => {
+  const values = new Map()
+  globalThis.localStorage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  }
+  try {
+    assert.equal(getBestStars('family-wedding'), 0)
+    assert.equal(saveBestStars('family-wedding', 2), true)
+    assert.equal(saveBestStars('family-wedding', 1), false)
+    assert.equal(saveBestStars('family-wedding', 3), true)
+    assert.equal(getBestStars('family-wedding'), 3)
+    assert.equal(escapeStars(1, 4, 20), 1)
+    assert.equal(escapeStars(2, 4, 20), 2)
+    assert.equal(escapeStars(4, 4, 25), 3)
+
+    assert.equal(recordDailyWin('2025-01-01'), 1)
+    assert.equal(recordDailyWin('2025-01-01'), 1)
+    assert.equal(getDailyStreak('2025-01-02'), 1)
+    assert.equal(recordDailyWin('2025-01-02'), 2)
+    assert.equal(getDailyStreak('2025-01-04'), 0)
+    assert.equal(recordDailyWin('2025-01-04'), 1)
+  } finally {
+    delete globalThis.localStorage
+  }
 })
 
 test('AI Host validates strict telemetry and reachable adaptations with hot-tile coverage', () => {
