@@ -1,10 +1,11 @@
 import './style.css'
-import { createInitialState, stepGame, worldSize } from './game'
+import { createInitialState, exitDistanceInSteps, stepGame, worldSize } from './game'
 import type { GameState } from './game'
 import { levels } from './levelSchema'
 import { renderGame } from './render'
 import { AudioSystem } from './audio'
 import { getDailyLeaderboard, getLocalLeaderboard, saveLocalScore, submitDailyScore } from './network'
+import { saveBestScore } from './scores'
 
 document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
   <main class="shell">
@@ -13,8 +14,10 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
       <div class="brand">LOW <span>BATTERY</span></div>
       <div class="hud-stats">
         <div class="stat"><small>SOCIAL BATTERY</small><div class="bar"><i id="battery-fill"></i></div><b id="battery-value">100%</b></div>
-        <div class="stat"><small>MOMENTS</small><b id="moments">0 / 4</b></div>
-        <div class="stat"><small>SCORE</small><b id="score">0</b></div>
+        <div class="stat"><small>ROUND</small><b id="time">60</b></div>
+        <div class="stat"><small>JOY</small><b id="score">0</b></div>
+        <div class="stat"><small>MULTIPLIER</small><b id="multiplier">1.0x</b></div>
+        <div class="stat"><small>ROOM ENERGY</small><b id="energy">0 / 3</b></div>
       </div>
       <button id="mute" class="icon-button" type="button" aria-label="Mute sound">SOUND ON</button>
     </header>
@@ -44,7 +47,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
       <h2 id="message-title">YOU LEFT ON YOUR TERMS</h2>
       <p id="message-copy"></p>
       <div class="message-actions">
-        <button id="restart" class="primary" type="button">PLAY THIS PLACE AGAIN <span>R</span></button>
+        <button id="restart" class="primary" type="button">TRY AGAIN <span>R</span></button>
         <button id="menu-button" type="button">CHOOSE PLACE</button>
       </div>
     </section>
@@ -103,6 +106,7 @@ function begin() {
   message.classList.add('hidden')
   info.classList.add('hidden')
   audio.start()
+  audio.updateMood(0, false, false)
   lastTime = performance.now()
 }
 
@@ -120,17 +124,23 @@ function endRun() {
   running = false
   shell.classList.remove('playing')
   const escaped = state.status === 'escaped'
-  document.querySelector('#message-eyebrow')!.textContent = escaped ? 'QUIET EXIT · SCORE BANKED' : 'SOCIAL BATTERY EMPTY'
-  document.querySelector('#message-title')!.textContent = escaped ? 'YOU LEFT ON YOUR TERMS' : 'THE ROOM GOT TOO LOUD'
+  const timedOut = state.status === 'timed-out'
+  document.querySelector('#message-eyebrow')!.textContent = escaped ? 'QUIET EXIT · JOY BANKED' : timedOut ? 'THE GATHERING HAS ENDED' : 'SOCIAL BATTERY EMPTY'
+  document.querySelector('#message-title')!.textContent = escaped ? 'YOU LEFT ON YOUR TERMS' : timedOut ? '60 SECONDS IN THE ROOM' : 'THE ROOM GOT TOO LOUD'
   const collected = state.moments.filter((moment) => moment.collected).length
-  document.querySelector('#message-copy')!.textContent = escaped
-    ? `${collected} of ${state.moments.length} genuine moments · ${Math.round(state.battery)}% battery · ${state.bankedScore.toLocaleString()} points banked.`
-    : `${collected} genuine moments found. Your unbanked ${state.score.toLocaleString()} points stay with the evening.`
+  const isNewBest = escaped && saveBestScore(state.level.id, state.bankedScore)
+  const resultCopy = escaped
+    ? `ESCAPED WITH ${Math.round(state.battery)}% BATTERY LEFT${isNewBest ? ' — NEW BEST!' : ''} · ${state.bankedScore.toLocaleString()} JOY BANKED · ${collected} genuine moments · ${state.nearMissCount} boundaries held.`
+    : timedOut
+      ? `THE ROOM CLOSED WITH ${Math.round(state.score).toLocaleString()} JOY UNBANKED. ${collected} genuine moments · ${state.nearMissCount} boundaries held.`
+      : `BURNED OUT ${exitDistanceInSteps(state)} STEPS FROM THE EXIT WITH ${Math.round(state.score).toLocaleString()} JOY. ${collected} genuine moments · unbanked Joy forfeited.`
+  document.querySelector('#message-copy')!.textContent = resultCopy
   message.classList.remove('hidden')
   if (escaped) {
-    saveLocalScore(state.bankedScore)
+    if (state.level.id === levels[0].id) saveLocalScore(state.bankedScore)
     void submitDailyScore(state.bankedScore)
   }
+  audio.updateMood(0, false, false)
 }
 
 async function openLeaderboard() {
@@ -210,9 +220,11 @@ function animate(now: number) {
     stepGame(state, dt, new Set([...keys, ...touchKeys]), audio)
     document.querySelector('#battery-fill')!.setAttribute('style', `width:${Math.max(0, state.battery)}%`)
     document.querySelector('#battery-value')!.textContent = `${Math.ceil(state.battery)}%`
-    const collected = state.moments.filter((moment) => moment.collected).length
-    document.querySelector('#moments')!.textContent = `${collected} / ${state.moments.length}`
-    document.querySelector('#score')!.textContent = state.score.toLocaleString()
+    document.querySelector('#time')!.textContent = Math.min(60, Math.ceil(state.timeLeft)).toString()
+    document.querySelector('#score')!.textContent = Math.floor(state.score).toLocaleString()
+    document.querySelector('#multiplier')!.textContent = `${state.joyMultiplier.toFixed(1)}x`
+    document.querySelector('#energy')!.textContent = `${state.roomEnergy} / 3`
+    audio.updateMood(state.roomEnergy, state.inVision || state.pitchActive, Boolean(state.quietZone))
     if (state.status !== 'playing') endRun()
   }
   renderGame(canvas, state)

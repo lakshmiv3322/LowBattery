@@ -34,7 +34,7 @@ button { font: inherit; cursor: pointer; }
 }
 .brand { font-size: 17px; font-weight: 800; letter-spacing: -.7px; }
 .brand span { color: #a5ffcf; }
-.hud-stats { display: flex; gap: 25px; align-items: center; }
+.hud-stats { display: flex; gap: 18px; align-items: center; }
 .stat { display: grid; grid-template-columns: auto auto; gap: 8px; align-items: center; }
 .stat small { grid-column: 1 / -1; font-family: Consolas, monospace; font-size: 8px; letter-spacing: 1.2px; color: #aeb4cd; }
 .stat b { font-family: Consolas, monospace; font-size: 11px; }
@@ -185,14 +185,13 @@ button { font: inherit; cursor: pointer; }
 
 #dpad, #interact { display: none; }
 @media (max-width: 700px), (pointer: coarse) {
-  .hud { height: 58px; grid-template-columns: auto 1fr; padding: 0 10px; }
-  .brand { font-size: 13px; }
-  .hud-stats { justify-content: end; gap: 10px; }
-  .stat { gap: 5px; }
-  .stat small { font-size: 6px; letter-spacing: .5px; }
-  .stat b { font-size: 9px; }
-  .bar { width: clamp(38px, 12vw, 70px); }
-  .icon-button { display: none; }
+  .hud { height: 54px; grid-template-columns: 1fr; padding: 4px 6px; }
+  .brand, .icon-button { display: none; }
+  .hud-stats { justify-content: space-between; gap: 3px; width: 100%; }
+  .stat { display: flex; min-width: 0; flex: 1 1 0; flex-direction: column; align-items: center; gap: 2px; }
+  .stat small { font-size: 6px; letter-spacing: .15px; white-space: nowrap; }
+  .stat b { font-size: 8px; }
+  .bar { width: clamp(26px, 8vw, 48px); }
   .place { width: min(44vw, 210px); min-height: 62px; padding-left: 35px; }
   .place b { font-size: 10px; }
   .place-number { left: 10px; }

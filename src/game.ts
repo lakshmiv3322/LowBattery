@@ -10,7 +10,7 @@ import {
 import type { LevelDefinition, Moment, Patrol, PulseHazard, TilePoint } from './levelSchema.ts'
 
 export type Vec = { x: number; y: number }
-export type GameStatus = 'playing' | 'escaped' | 'burned'
+export type GameStatus = 'playing' | 'escaped' | 'burned' | 'timed-out'
 export type Person = Vec & {
   name: string
   facing: Vec
@@ -19,6 +19,13 @@ export type Person = Vec & {
   speed: number
   seesPlayer: boolean
 }
+export type Particle = Vec & {
+  vx: number
+  vy: number
+  life: number
+  color: string
+  effect: 'dust' | 'sparkle'
+}
 export type GameState = {
   level: LevelDefinition
   player: Vec
@@ -26,25 +33,38 @@ export type GameState = {
   score: number
   bankedScore: number
   elapsed: number
+  timeLeft: number
   status: GameStatus
+  joyMultiplier: number
+  roomEnergy: number
   quietZone: string | null
   pitchActive: boolean
   inVision: boolean
   exitNearby: boolean
+  exposureLoad: number
+  slowMoRemaining: number
+  nearMissTimer: number
+  nearMissCount: number
+  quietPulse: number
+  stepDust: number
   npcs: Person[]
   moments: (Moment & { collected: boolean })[]
-  particles: (Vec & { vx: number; vy: number; life: number; color: string })[]
+  particles: Particle[]
   interactRequested: boolean
   shake: number
 }
-type Sound = { play(name: 'tap' | 'connect' | 'hurt' | 'end'): void }
+type Sound = {
+  play(name: 'tap' | 'connect' | 'hurt' | 'end' | 'boundary'): void
+}
 
+export const ROUND_SECONDS = 60
 const PLAYER_RADIUS = 10
 const PLAYER_SPEED = 156
 const CONE_RANGE = TILE_SIZE * 5
-const CONE_HALF_ANGLE = Math.PI / 5.2
+const BASE_CONE_HALF_ANGLE = Math.PI / 5.2
 const DRAIN_PER_SECOND = 100 / 0.45
 const QUIET_RECHARGE_PER_SECOND = 13
+const JOY_MULTIPLIERS = [1, 1.5, 2, 3]
 
 function patrolPerson(patrol: Patrol): Person {
   const waypoints = patrol.waypoints.map(tileCenter)
@@ -69,11 +89,20 @@ export function createInitialState(level: LevelDefinition): GameState {
     score: 0,
     bankedScore: 0,
     elapsed: 0,
+    timeLeft: ROUND_SECONDS,
     status: 'playing',
+    joyMultiplier: 1,
+    roomEnergy: 0,
     quietZone: null,
     pitchActive: false,
     inVision: false,
     exitNearby: false,
+    exposureLoad: 0,
+    slowMoRemaining: 0,
+    nearMissTimer: 0,
+    nearMissCount: 0,
+    quietPulse: 0,
+    stepDust: 0,
     npcs: level.npcs.map(patrolPerson),
     moments: level.moments.map((moment) => ({ ...moment, collected: false })),
     particles: [],
@@ -126,23 +155,40 @@ function movePlayer(state: GameState, dt: number, keys: Set<string>) {
     dx /= magnitude
     dy /= magnitude
   }
+  const oldX = state.player.x
+  const oldY = state.player.y
   moveAxis(state, dx * PLAYER_SPEED * dt, 'x')
   moveAxis(state, dy * PLAYER_SPEED * dt, 'y')
+  const distance = Math.hypot(state.player.x - oldX, state.player.y - oldY)
+  state.stepDust += distance
+  while (state.stepDust >= 26) {
+    state.stepDust -= 26
+    state.particles.push({
+      x: state.player.x,
+      y: state.player.y + 12,
+      vx: -dx * 10,
+      vy: -dy * 10,
+      life: 0.34,
+      color: '#b5b1b1',
+      effect: 'dust',
+    })
+  }
 }
 
-function updatePatrol(person: Person, dt: number) {
+function updatePatrol(person: Person, dt: number, roomEnergy: number) {
   const target = person.waypoints[person.targetIndex]
   const dx = target.x - person.x
   const dy = target.y - person.y
   const distance = Math.hypot(dx, dy)
-  if (distance <= person.speed * dt) {
+  const speed = person.speed * (1 + roomEnergy * 0.12)
+  if (distance <= speed * dt) {
     person.x = target.x
     person.y = target.y
     person.targetIndex = (person.targetIndex + 1) % person.waypoints.length
   } else {
     person.facing = { x: dx / distance, y: dy / distance }
-    person.x += person.facing.x * person.speed * dt
-    person.y += person.facing.y * person.speed * dt
+    person.x += person.facing.x * speed * dt
+    person.y += person.facing.y * speed * dt
   }
 }
 
@@ -156,7 +202,7 @@ function rayBlocked(level: LevelDefinition, from: Vec, to: Vec) {
   return false
 }
 
-export function canSeePlayer(level: LevelDefinition, npc: Person, player: Vec) {
+export function canSeePlayer(level: LevelDefinition, npc: Person, player: Vec, roomEnergy = 0) {
   const dx = player.x - npc.x
   const dy = player.y - npc.y
   const distance = Math.hypot(dx, dy)
@@ -164,7 +210,8 @@ export function canSeePlayer(level: LevelDefinition, npc: Person, player: Vec) {
   const direction = Math.atan2(dy, dx)
   const facing = Math.atan2(npc.facing.y, npc.facing.x)
   const difference = Math.atan2(Math.sin(direction - facing), Math.cos(direction - facing))
-  return Math.abs(difference) <= CONE_HALF_ANGLE
+  const halfAngle = BASE_CONE_HALF_ANGLE + roomEnergy * 0.035
+  return Math.abs(difference) <= halfAngle
 }
 
 function insideRect(point: TilePoint, rect: { x: number; y: number; w: number; h: number }) {
@@ -182,29 +229,34 @@ function hazardIsActive(hazard: PulseHazard, elapsed: number) {
 }
 
 function addBurst(state: GameState, position: Vec, color: string) {
-  for (let i = 0; i < 12; i++) {
-    const angle = (i / 12) * Math.PI * 2
-    const speed = 42 + (i % 3) * 14
+  for (let i = 0; i < 16; i++) {
+    const angle = (i / 16) * Math.PI * 2
+    const speed = 32 + (i % 4) * 13
     state.particles.push({
       x: position.x,
       y: position.y,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
-      life: 0.85,
+      life: 0.9,
       color,
+      effect: 'sparkle',
     })
   }
 }
 
 function collectMoments(state: GameState, sound: Sound) {
+  let collectedCount = state.moments.filter((moment) => moment.collected).length
   for (const moment of state.moments) {
     if (moment.collected) continue
     const position = tileCenter(moment)
     if (Math.hypot(position.x - state.player.x, position.y - state.player.y) > 20) continue
     moment.collected = true
-    state.score += moment.points
+    collectedCount++
+    state.joyMultiplier = JOY_MULTIPLIERS[Math.min(collectedCount, JOY_MULTIPLIERS.length - 1)]
+    state.roomEnergy = Math.min(3, collectedCount)
+    state.score += Math.round(moment.points * state.joyMultiplier)
     state.battery = Math.min(100, state.battery + (moment.kind === 'memory' ? 18 : 8))
-    addBurst(state, position, moment.kind === 'memory' ? '#ffd48a' : '#a5ffcf')
+    addBurst(state, position, moment.kind === 'memory' ? '#ffd48a' : '#ffe2a8')
     sound.play('connect')
   }
 }
@@ -222,26 +274,57 @@ function tryQuietExit(state: GameState, sound: Sound) {
   state.interactRequested = false
 }
 
+function boundaryHeld(state: GameState, sound: Sound) {
+  state.nearMissCount++
+  state.slowMoRemaining = 0.25
+  state.nearMissTimer = 1.25
+  state.score += 250
+  state.shake = Math.max(state.shake, 3)
+  addBurst(state, state.player, '#a5ffcf')
+  sound.play('boundary')
+}
+
 export function stepGame(state: GameState, dt: number, keys: Set<string>, sound: Sound) {
   if (state.status !== 'playing') return
-  const frameTime = Math.min(dt, 0.05)
+  const realDt = Math.max(0, Math.min(dt, 0.05))
+  const slowScale = state.slowMoRemaining > 0 ? 0.25 : 1
+  const frameTime = realDt * slowScale
+  state.slowMoRemaining = Math.max(0, state.slowMoRemaining - realDt)
+  state.nearMissTimer = Math.max(0, state.nearMissTimer - realDt)
   state.elapsed += frameTime
-  movePlayer(state, frameTime, keys)
-  for (const npc of state.npcs) updatePatrol(npc, frameTime)
+  state.timeLeft = Math.max(0, state.timeLeft - frameTime)
+  state.score += 12 * state.joyMultiplier * frameTime
 
+  movePlayer(state, frameTime, keys)
+  for (const npc of state.npcs) updatePatrol(npc, frameTime, state.roomEnergy)
+
+  const wasExposed = state.inVision || state.pitchActive
   state.quietZone = currentQuietZone(state)
-  state.inVision = !state.quietZone && state.npcs.some((npc) => canSeePlayer(state.level, npc, state.player))
-  for (const npc of state.npcs) npc.seesPlayer = state.inVision && canSeePlayer(state.level, npc, state.player)
+  state.inVision = !state.quietZone && state.npcs.some((npc) => canSeePlayer(state.level, npc, state.player, state.roomEnergy))
+  for (const npc of state.npcs) npc.seesPlayer = state.inVision && canSeePlayer(state.level, npc, state.player, state.roomEnergy)
   const tile = { x: Math.floor(state.player.x / TILE_SIZE), y: Math.floor(state.player.y / TILE_SIZE) }
   state.pitchActive = state.level.hazards.some((hazard) => hazardIsActive(hazard, state.elapsed) && insideRect(tile, hazard))
+  const isExposed = !state.quietZone && (state.inVision || state.pitchActive)
 
   if (state.quietZone) {
     state.battery = Math.min(100, state.battery + QUIET_RECHARGE_PER_SECOND * frameTime)
-  } else if (state.inVision || state.pitchActive) {
-    state.battery = Math.max(0, state.battery - DRAIN_PER_SECOND * frameTime)
-    state.shake = 4
+    state.quietPulse += frameTime
   }
-  state.shake *= 0.82
+  if (isExposed) {
+    const drain = DRAIN_PER_SECOND * frameTime
+    state.exposureLoad += drain
+    state.battery = Math.max(0, state.battery - drain)
+  }
+  if (wasExposed && !isExposed) {
+    if (state.exposureLoad >= 75 && state.battery > 0) boundaryHeld(state, sound)
+    state.exposureLoad = 0
+  } else if (!isExposed) {
+    state.exposureLoad = 0
+  }
+
+  state.shake = state.battery < 25
+    ? Math.max(state.shake * 0.82, (25 - state.battery) * 0.22)
+    : state.shake * 0.82
 
   collectMoments(state, sound)
   state.exitNearby = Math.hypot(tileCenter(state.level.exit).x - state.player.x, tileCenter(state.level.exit).y - state.player.y) <= TILE_SIZE * 0.82
@@ -258,6 +341,9 @@ export function stepGame(state: GameState, dt: number, keys: Set<string>, sound:
     state.battery = 0
     state.status = 'burned'
     sound.play('hurt')
+  } else if (state.timeLeft <= 0.000001 && state.status === 'playing') {
+    state.timeLeft = 0
+    state.status = 'timed-out'
   }
 }
 
@@ -270,6 +356,11 @@ export function tileAt(point: Vec) {
     x: Math.max(0, Math.min(GRID_WIDTH - 1, Math.floor(point.x / TILE_SIZE))),
     y: Math.max(0, Math.min(GRID_HEIGHT - 1, Math.floor(point.y / TILE_SIZE))),
   }
+}
+
+export function exitDistanceInSteps(state: GameState) {
+  const playerTile = tileAt(state.player)
+  return Math.abs(state.level.exit.x - playerTile.x) + Math.abs(state.level.exit.y - playerTile.y)
 }
 
 export const worldSize = { width: WORLD_WIDTH, height: WORLD_HEIGHT }

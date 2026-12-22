@@ -6,16 +6,14 @@ const COLORS = {
   floor: '#171a34',
   floorAlt: '#1a1d39',
   wall: '#343650',
-  table: '#55516a',
   mint: '#a5ffcf',
-  ink: '#111329',
   red: '#ff6b85',
   muted: '#aeb4cd',
 }
 
 function drawCone(ctx: CanvasRenderingContext2D, npc: Person, state: GameState) {
   const facing = Math.atan2(npc.facing.y, npc.facing.x)
-  const halfAngle = Math.PI / 5.2
+  const halfAngle = Math.PI / 5.2 + state.roomEnergy * 0.035
   const range = TILE_SIZE * 5
   ctx.beginPath()
   ctx.moveTo(npc.x, npc.y)
@@ -252,12 +250,58 @@ export function renderGame(canvas: HTMLCanvasElement, state: GameState) {
   for (const particle of state.particles) {
     ctx.globalAlpha = Math.max(0, particle.life)
     ctx.fillStyle = particle.color
-    ctx.beginPath()
-    ctx.arc(particle.x, particle.y, 3, 0, Math.PI * 2)
-    ctx.fill()
+    if (particle.effect === 'dust') {
+      ctx.beginPath()
+      ctx.ellipse(particle.x, particle.y, 2 + particle.life * 3, 1.5 + particle.life * 2, 0, 0, Math.PI * 2)
+      ctx.fill()
+    } else {
+      const size = 2 + particle.life * 2
+      ctx.beginPath()
+      ctx.moveTo(particle.x, particle.y - size * 2)
+      ctx.lineTo(particle.x + size * 0.45, particle.y - size * 0.45)
+      ctx.lineTo(particle.x + size * 2, particle.y)
+      ctx.lineTo(particle.x + size * 0.45, particle.y + size * 0.45)
+      ctx.lineTo(particle.x, particle.y + size * 2)
+      ctx.lineTo(particle.x - size * 0.45, particle.y + size * 0.45)
+      ctx.lineTo(particle.x - size * 2, particle.y)
+      ctx.lineTo(particle.x - size * 0.45, particle.y - size * 0.45)
+      ctx.closePath()
+      ctx.fill()
+    }
   }
   ctx.globalAlpha = 1
   drawPlayer(ctx, state)
+
+  if (state.quietZone) {
+    ctx.strokeStyle = `rgba(165,255,207,${0.18 + (Math.sin(state.quietPulse * 5) + 1) * 0.13})`
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.arc(state.player.x, state.player.y + 6, 25 + Math.sin(state.quietPulse * 5) * 4, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+
+  if (state.battery < 25) {
+    const urgency = (25 - state.battery) / 25
+    const vignette = ctx.createRadialGradient(state.player.x, state.player.y, 100, state.player.x, state.player.y, WORLD_WIDTH * 0.78)
+    vignette.addColorStop(0, `rgba(25,7,22,${0.04 + urgency * 0.08})`)
+    vignette.addColorStop(1, `rgba(9,3,14,${0.2 + urgency * 0.48})`)
+    ctx.fillStyle = vignette
+    ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT)
+  }
+
+  if (state.nearMissTimer > 0) {
+    const rise = (1.25 - state.nearMissTimer) * 20
+    ctx.globalAlpha = Math.min(1, state.nearMissTimer * 2)
+    ctx.textAlign = 'center'
+    ctx.font = '700 17px "DM Mono", monospace'
+    ctx.lineWidth = 4
+    ctx.strokeStyle = 'rgba(17,19,41,.8)'
+    ctx.strokeText('+250 BOUNDARY HELD!', state.player.x, state.player.y - 36 - rise)
+    ctx.fillStyle = COLORS.mint
+    ctx.fillText('+250 BOUNDARY HELD!', state.player.x, state.player.y - 36 - rise)
+    ctx.textAlign = 'left'
+    ctx.globalAlpha = 1
+  }
 
   ctx.fillStyle = 'rgba(9,10,22,.86)'
   ctx.fillRect(14, 12, 240, 26)
