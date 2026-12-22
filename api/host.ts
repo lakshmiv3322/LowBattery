@@ -13,6 +13,7 @@ type ResponseLike = { status(code: number): ResponseLike; json(body: unknown): v
 type Provider = 'gemini' | 'groq'
 type ModelResult = { suggestion: HostSuggestion | null; error: string | null }
 
+const PROVIDER_TIMEOUT_MS = 6000
 const levels: HostLevel[] = [wedding, mixer, fest]
 const RESPONSE_SCHEMA = `{"habit":"string","counter":"string","taunt":"string","npcs":[{"id":0,"waypoints":[[x,y],[x,y]]}],"traps":[[x,y]]}`
 const GEMINI_SCHEMA = {
@@ -84,10 +85,14 @@ async function askGemini(model: string, key: string, prompt: string): Promise<un
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(5500),
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', responseSchema: GEMINI_SCHEMA, temperature: 0.6 },
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: GEMINI_SCHEMA,
+          thinkingConfig: { thinkingLevel: 'LOW' },
+        },
       }),
     },
   )
@@ -102,10 +107,12 @@ async function askGroq(model: string, key: string, prompt: string): Promise<unkn
   const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    signal: AbortSignal.timeout(5500),
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     body: JSON.stringify({
       model,
       temperature: 0.6,
+      reasoning_effort: 'low',
+      reasoning_format: 'hidden',
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: `Return a strict JSON object with this shape: ${RESPONSE_SCHEMA}` },
@@ -138,12 +145,21 @@ async function queryProvider(
       const validation = validateHostSuggestion(level, raw, telemetry.pathHeatmap)
       if (validation.ok) return { suggestion: validation.suggestion, error: null }
       retryReason = validation.reason
+      console.error(`[AI Host] ${provider} attempt ${attempt + 1} failed validation: ${validation.reason}`)
     } catch (error) {
       if (error instanceof SyntaxError && attempt === 0) {
         retryReason = 'response was not strict JSON'
+        console.error(`[AI Host] ${provider} attempt ${attempt + 1} failed: ${retryReason}`)
         continue
       }
-      return { suggestion: null, error: error instanceof Error ? error.message : 'Provider request failed' }
+      const errorMessage = error instanceof Error ? error.message : 'Provider request failed'
+      const safeMessage = errorMessage
+        .replaceAll(apiKey, '[REDACTED]')
+        .replaceAll(encodeURIComponent(apiKey), '[REDACTED]')
+        .replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]')
+        .replace(/(Bearer\s+)\S+/gi, '$1[REDACTED]')
+      console.error(`[AI Host] ${provider} attempt ${attempt + 1} failed: ${safeMessage}`)
+      return { suggestion: null, error: safeMessage }
     }
   }
   return { suggestion: null, error: retryReason ?? 'Provider response failed validation' }
@@ -225,8 +241,8 @@ export default async function handler(request: RequestLike, response: ResponseLi
 
   const memory = sanitizeMemory(body.memory)
   const providers: { provider: Provider; key?: string; model: string }[] = [
-    { provider: 'gemini', key: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || 'gemini-2.0-flash' },
-    { provider: 'groq', key: process.env.GROQ_API_KEY, model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile' },
+    { provider: 'gemini', key: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || 'gemini-3.6-flash' },
+    { provider: 'groq', key: process.env.GROQ_API_KEY, model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b' },
   ]
   for (const candidate of providers) {
     if (!candidate.key) continue

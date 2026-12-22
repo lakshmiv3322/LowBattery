@@ -35,6 +35,10 @@ test('both handcrafted levels share the 20x14 schema and have connected routes',
   }
 })
 
+test('AI Host Mode is the game-state default', () => {
+  assert.equal(createInitialState(levels[0]).mode, 'overstimulated')
+})
+
 test('Daily Gathering is deterministic per IST date and its moments, quiet zones, and exit remain reachable', () => {
   const first = createDailyLevel('2025-01-01')
   const repeat = createDailyLevel('2025-01-01')
@@ -89,7 +93,7 @@ test('tile collisions allow movement to slide along walls', () => {
   assert.ok(state.player.y > 3.5 * TILE_SIZE)
 })
 
-test('quiet zones conceal and recharge while one exposed cone empties the battery in about 0.45s', () => {
+test('quiet zones conceal and recharge while cones drain 40 battery per second', () => {
   const quietState = createInitialState(levels[0])
   quietState.player = { x: 16.5 * TILE_SIZE, y: 1.5 * TILE_SIZE }
   quietState.battery = 40
@@ -99,6 +103,7 @@ test('quiet zones conceal and recharge while one exposed cone empties the batter
 
   const exposed = createInitialState(levels[0])
   exposed.player = { x: 10 * TILE_SIZE, y: 10.5 * TILE_SIZE }
+  exposed.safeStartRemaining = 0
   exposed.npcs[0] = {
     ...exposed.npcs[0],
     x: 8 * TILE_SIZE,
@@ -108,8 +113,30 @@ test('quiet zones conceal and recharge while one exposed cone empties the batter
     targetIndex: 0,
   }
   for (let i = 0; i < 9; i++) stepGame(exposed, 0.05, new Set(), silentSound)
+  assert.equal(exposed.status, 'playing')
+  assert.ok(Math.abs(exposed.battery - 82) < 0.001)
+  for (let i = 0; i < 41; i++) stepGame(exposed, 0.05, new Set(), silentSound)
   assert.equal(exposed.status, 'burned')
   assert.equal(exposed.battery, 0)
+})
+
+test('small-talk cones cannot drain during the 1.5-second safe start', () => {
+  const state = createInitialState(levels[0])
+  state.player = { x: 10 * TILE_SIZE, y: 10.5 * TILE_SIZE }
+  state.npcs[0] = {
+    ...state.npcs[0],
+    x: 8 * TILE_SIZE,
+    y: 10.5 * TILE_SIZE,
+    facing: { x: 1, y: 0 },
+    waypoints: [{ x: 8 * TILE_SIZE, y: 10.5 * TILE_SIZE }],
+    targetIndex: 0,
+  }
+  for (let i = 0; i < 30; i++) stepGame(state, 0.05, new Set(), silentSound)
+  assert.equal(state.inVision, true)
+  assert.equal(state.safeStartRemaining, 0)
+  assert.equal(state.battery, 100)
+  stepGame(state, 0.05, new Set(), silentSound)
+  assert.equal(state.battery, 98)
 })
 
 test('networking mixer pitch-circle zones pulse off and on', () => {
@@ -156,7 +183,7 @@ test('slipping out of a severe exposure triggers a quarter-second boundary pulse
   const state = createInitialState(levels[0])
   state.player = { x: 16.5 * TILE_SIZE, y: 1.5 * TILE_SIZE }
   state.battery = 20
-  state.exposureLoad = 80
+  state.exposureLoad = 30
   state.inVision = true
   for (const npc of state.npcs) {
     npc.x = -1000
@@ -337,6 +364,8 @@ test('AI Host retries a rejected Gemini counter with the validation reason', asy
   const prompts = []
   globalThis.fetch = async (_url, options) => {
     const body = JSON.parse(options.body)
+    assert.equal(body.generationConfig.thinkingConfig.thinkingLevel, 'LOW')
+    assert.equal('temperature' in body.generationConfig, false)
     prompts.push(body.contents[0].parts[0].text)
     const suggestion = prompts.length === 1 ? { ...valid, traps: [[3, 3]] } : valid
     return {
@@ -385,6 +414,111 @@ test('AI Host retries a rejected Gemini counter with the validation reason', asy
   assert.match(prompts[1], /trap is on a wall or protected tile/)
   assert.equal(responseBody.status, 'VERIFIED')
   assert.equal(responseBody.runId, request.body.telemetry.runId)
+})
+
+test('AI Host uses documented default models, low reasoning, and 6000ms provider timeouts', async () => {
+  const savedEnv = ['GEMINI_API_KEY', 'GEMINI_MODEL', 'GROQ_API_KEY', 'GROQ_MODEL'].map((key) => process.env[key])
+  const savedFetch = globalThis.fetch
+  const savedTimeout = AbortSignal.timeout
+  const savedConsoleError = console.error
+  const requests = []
+  const timeouts = []
+  const logs = []
+  const level = levels[0]
+  const heatmap = Array.from({ length: GRID_HEIGHT }, () => Array(GRID_WIDTH).fill(0))
+  heatmap[5][3] = 4
+  const suggestion = {
+    habit: 'You loop back through the buffet.',
+    counter: 'A relative pauses by that aisle.',
+    taunt: 'We saved you a spot.',
+    npcs: [{ id: 0, waypoints: [[3, 5], [2, 5]] }],
+    traps: [[3, 5]],
+  }
+  const telemetry = {
+    runId: 'run-default-model-test-1234',
+    levelId: level.id,
+    mode: 'overstimulated',
+    pathHeatmap: heatmap,
+    favoriteQuietZone: null,
+    firstMoveDirection: 'left',
+    genuineMomentsOrder: [],
+    burnedOutAt: null,
+    previousCounterWorked: null,
+    quietZoneVisits: {},
+    counterTriggered: false,
+    outcome: 'escaped',
+  }
+  const invoke = async () => {
+    let statusCode = 0
+    let body
+    const response = {
+      status(code) { statusCode = code; return this },
+      json(value) { body = value },
+    }
+    await hostHandler({ method: 'POST', body: { telemetry, memory: { lastCounters: [], runs: [] } } }, response)
+    return { statusCode, body }
+  }
+  try {
+    process.env.GEMINI_API_KEY = 'gemini-test-secret'
+    delete process.env.GEMINI_MODEL
+    delete process.env.GROQ_API_KEY
+    delete process.env.GROQ_MODEL
+    AbortSignal.timeout = (milliseconds) => {
+      timeouts.push(milliseconds)
+      return new AbortController().signal
+    }
+    console.error = (...args) => logs.push(args.join(' '))
+    globalThis.fetch = async (url, options) => {
+      requests.push({ url: String(url), body: JSON.parse(options.body) })
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { candidates: [{ content: { parts: [{ text: JSON.stringify(suggestion) }] } }] }
+        },
+      }
+    }
+    const gemini = await invoke()
+    assert.equal(gemini.statusCode, 200)
+    assert.match(requests[0].url, /models\/gemini-3\.6-flash:generateContent/)
+    assert.equal(requests[0].body.generationConfig.thinkingConfig.thinkingLevel, 'LOW')
+    assert.deepEqual(timeouts, [6000])
+
+    requests.length = 0
+    timeouts.length = 0
+    process.env.GROQ_API_KEY = 'groq-test-secret'
+    delete process.env.GEMINI_API_KEY
+    globalThis.fetch = async (url, options) => {
+      requests.push({ url: String(url), body: JSON.parse(options.body) })
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { choices: [{ message: { content: JSON.stringify(suggestion) } }] }
+        },
+      }
+    }
+    const groq = await invoke()
+    assert.equal(groq.statusCode, 200)
+    assert.equal(requests[0].body.model, 'openai/gpt-oss-120b')
+    assert.equal(requests[0].body.reasoning_effort, 'low')
+    assert.equal(requests[0].body.reasoning_format, 'hidden')
+    assert.deepEqual(timeouts, [6000])
+
+    delete process.env.GEMINI_API_KEY
+    globalThis.fetch = async () => { throw new Error('request failed groq-test-secret') }
+    await invoke()
+    assert.ok(logs.some((entry) => entry.includes('groq attempt 1 failed')))
+    assert.ok(logs.every((entry) => !entry.includes('groq-test-secret')))
+  } finally {
+    globalThis.fetch = savedFetch
+    AbortSignal.timeout = savedTimeout
+    console.error = savedConsoleError
+    for (const [index, key] of ['GEMINI_API_KEY', 'GEMINI_MODEL', 'GROQ_API_KEY', 'GROQ_MODEL'].entries()) {
+      if (savedEnv[index] === undefined) delete process.env[key]
+      else process.env[key] = savedEnv[index]
+    }
+  }
 })
 
 test('moments are collected and interacting at the Quiet Exit banks score', () => {

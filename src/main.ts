@@ -22,6 +22,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
       </div>
       <button id="mute" class="icon-button" type="button" aria-label="Mute sound">SOUND ON</button>
     </header>
+    <div id="rotate-hint" class="rotate-hint">Rotate your phone for landscape play.</div>
 
     <section id="menu" class="overlay menu-overlay">
       <div class="eyebrow">A GAME ABOUT BEING A PERSON IN A ROOM</div>
@@ -29,15 +30,15 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
       <p class="tagline">Find the moments that feel like you.<br>Leave when you need to.</p>
       <div class="place-label">CHOOSE YOUR GATHERING</div>
       <div class="mode-row" role="radiogroup" aria-label="Game mode">
-        <button class="mode active" data-mode="daily" role="radio" aria-checked="true">
+        <button class="mode" data-mode="daily" role="radio" aria-checked="false">
           <b>DAILY GATHERING</b><small>Shared map · AI off</small>
         </button>
-        <button class="mode" data-mode="overstimulated" role="radio" aria-checked="false">
-          <b>OVERSTIMULATED</b><small>Host remembers 10 runs</small>
+        <button class="mode active" data-mode="overstimulated" role="radio" aria-checked="true">
+          <b>AI HOST MODE</b><small>Adaptive guests · 10-run memory</small>
         </button>
       </div>
-      <div id="daily-date" class="place-description"></div>
-      <div id="place-picker" class="hidden">
+      <div id="daily-date" class="place-description hidden"></div>
+      <div id="place-picker">
       <div class="place-label">CHOOSE YOUR PLACE</div>
       <div class="place-row">
         ${levels.map((level, index) => `<button class="place${index === 0 ? ' active' : ''}" data-level="${level.id}" aria-pressed="${index === 0}">
@@ -52,7 +53,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
         <p><i>02</i> Quiet zones hide you and slowly recharge your Social Battery.</p>
         <p><i>03</i> Gather genuine moments, then reach the Quiet Exit to bank your score.</p>
       </div>
-      <button id="leaderboard" class="menu-link" type="button">DAILY BOARD</button>
+      <button id="leaderboard" class="menu-link" type="button">AI HOST BOARD</button>
     </section>
 
     <section id="message" class="overlay message hidden" aria-live="polite">
@@ -81,6 +82,11 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
         <span><small>LAST COUNTER RESULT</small><b id="host-result">No counter result yet.</b></span>
       </div>
       <p id="host-line" class="host-line">Take your time. The room is paying attention.</p>
+    </aside>
+    <aside id="host-speech" class="host-speech hidden" aria-live="polite">
+      <div class="host-speech-label">THE HOST NOTICED</div>
+      <p id="host-speech-habit"></p>
+      <p id="host-speech-taunt"></p>
     </aside>
 
     <section id="info" class="overlay modal hidden" role="dialog" aria-modal="true">
@@ -118,19 +124,22 @@ const message = document.querySelector<HTMLElement>('#message')!
 const info = document.querySelector<HTMLElement>('#info')!
 const audio = new AudioSystem()
 let selectedLevel = levels[0]
-let gameMode: GameMode = 'daily'
+let gameMode: GameMode = 'overstimulated'
 let dailyDateIst = getIstDateString()
 let state: GameState = createInitialState(selectedLevel)
 let lastTime = performance.now()
 let running = false
 let generation = 0
-let latestCompletedRunId = ''
+let hostContextVersion = 0
 let showHeatmap = false
 let leaderboardRequestId = 0
 let moodSignature = ''
 const hostAdaptations = new Map<string, HostAdaptation>()
+const hostRequestSequence = new Map<string, number>()
+const pendingHostRequests = new Set<string>()
+let hostSpeechRemaining = 0
 
-shell.classList.add('daily-mode')
+shell.classList.remove('daily-mode')
 document.querySelector('#daily-date')!.textContent = `TODAY'S SHARED MAP · ${dailyDateIst} IST`
 try {
   const savedNickname = localStorage.getItem('low-battery-nickname')
@@ -208,7 +217,65 @@ function updateHostLog(adaptation: HostAdaptation | null) {
   document.querySelector('#host-validation')!.className = adaptation?.status === 'VERIFIED' ? 'verified' : adaptation?.status === 'FALLBACK' ? 'fallback' : ''
   document.querySelector('#host-result')!.textContent = adaptation?.lastCounterResult ?? 'No counter result yet.'
   document.querySelector('#host-line')!.textContent = adaptation?.line ?? 'Take your time. The room is paying attention.'
-  document.querySelector('#host-status')!.textContent = adaptation ? 'NEXT RUN READY' : 'OBSERVING'
+  document.querySelector('#host-status')!.textContent = adaptation?.status === 'FALLBACK'
+    ? 'RULE-BASED FALLBACK'
+    : adaptation ? 'NEXT RUN READY' : 'OBSERVING'
+}
+
+function showHostThinking() {
+  document.querySelector('#host-status')!.textContent = 'HOST IS THINKING...'
+  document.querySelector('#host-habit')!.textContent = 'Reviewing your route...'
+  document.querySelector('#host-counter')!.textContent = 'Choosing what to change next...'
+  document.querySelector('#host-validation')!.textContent = 'IN PROGRESS'
+  document.querySelector('#host-validation')!.className = ''
+  document.querySelector('#host-line')!.textContent = 'Host is thinking...'
+}
+
+function showHostSpeech(adaptation: HostAdaptation | null) {
+  const speech = document.querySelector<HTMLElement>('#host-speech')!
+  if (gameMode !== 'overstimulated') {
+    hostSpeechRemaining = 0
+    speech.classList.add('hidden')
+    return
+  }
+  document.querySelector('#host-speech-habit')!.textContent = adaptation?.habit
+    ?? "I'm still learning how you move through a room."
+  document.querySelector('#host-speech-taunt')!.textContent = adaptation?.taunt
+    ?? "Let's see what you do with this place."
+  hostSpeechRemaining = 3
+  speech.classList.remove('hidden')
+  positionHostSpeech()
+}
+
+function positionHostSpeech() {
+  const speech = document.querySelector<HTMLElement>('#host-speech')!
+  if (speech.classList.contains('hidden')) return
+  const width = speech.offsetWidth
+  const height = speech.offsetHeight
+  const margin = 16
+  const canvasRect = canvas.getBoundingClientRect()
+  const playerX = canvasRect.left + (state.player.x / worldSize.width) * canvasRect.width
+  const playerY = canvasRect.top + (state.player.y / worldSize.height) * canvasRect.height
+  const candidates = [
+    { left: margin, top: 76 },
+    { left: shell.clientWidth - width - margin, top: 76 },
+    { left: margin, top: shell.clientHeight - height - margin },
+    { left: shell.clientWidth - width - margin, top: shell.clientHeight - height - margin },
+  ]
+  const avoidsPlayer = (candidate: { left: number; top: number }) =>
+    playerX < candidate.left - 28 || playerX > candidate.left + width + 28
+    || playerY < candidate.top - 28 || playerY > candidate.top + height + 28
+  const safeCandidates = candidates.filter(avoidsPlayer)
+  const options = safeCandidates.length ? safeCandidates : candidates
+  const best = options.reduce((bestCandidate, candidate) => {
+    const distance = Math.hypot(
+      playerX - (candidate.left + width / 2),
+      playerY - (candidate.top + height / 2),
+    )
+    return distance > bestCandidate.distance ? { candidate, distance } : bestCandidate
+  }, { candidate: options[0], distance: -1 }).candidate
+  speech.style.left = `${Math.max(margin, best.left)}px`
+  speech.style.top = `${Math.max(margin, best.top)}px`
 }
 
 function runTelemetrySnapshot(runState: GameState): HostTelemetry {
@@ -221,15 +288,19 @@ function runTelemetrySnapshot(runState: GameState): HostTelemetry {
   }
 }
 
-async function requestHost(runState: GameState, token: number) {
+async function requestHost(runState: GameState) {
   const telemetry = runTelemetrySnapshot(runState)
+  const contextVersion = hostContextVersion
+  const requestSequence = (hostRequestSequence.get(runState.level.id) ?? 0) + 1
+  hostRequestSequence.set(runState.level.id, requestSequence)
   const memory = appendHostRun(readHostMemory(), telemetry)
   try {
     localStorage.setItem('low-battery-host-memory:overstimulated', JSON.stringify(memory))
   } catch {
     // The host can still adapt to the current run if persistent memory is unavailable.
   }
-  document.querySelector('#host-status')!.textContent = 'HOST THINKING'
+  pendingHostRequests.add(runState.level.id)
+  showHostThinking()
   try {
     const response = await fetch('/api/host', {
       method: 'POST',
@@ -239,8 +310,11 @@ async function requestHost(runState: GameState, token: number) {
     })
     if (!response.ok) throw new Error(`Host returned HTTP ${response.status}`)
     const result = await response.json() as HostAdaptation
-    if (token !== generation || selectedLevel.id !== runState.level.id
-      || latestCompletedRunId !== telemetry.runId || result.runId !== telemetry.runId) return
+    if (hostRequestSequence.get(runState.level.id) !== requestSequence) return
+    pendingHostRequests.delete(runState.level.id)
+    if (hostContextVersion !== contextVersion
+      || gameMode !== 'overstimulated' || selectedLevel.id !== runState.level.id
+      || result.runId !== telemetry.runId) return
     if (result.status !== 'VERIFIED' && result.status !== 'FALLBACK') throw new Error('Host response has an invalid validation status')
     hostAdaptations.set(runState.level.id, result)
     const lastCounters = [...memory.lastCounters, result.counter].slice(-10)
@@ -252,7 +326,13 @@ async function requestHost(runState: GameState, token: number) {
     }
     updateHostLog(result)
   } catch {
-    if (token === generation && selectedLevel.id === runState.level.id && latestCompletedRunId === telemetry.runId) {
+    if (hostRequestSequence.get(runState.level.id) === requestSequence) {
+      pendingHostRequests.delete(runState.level.id)
+    }
+    if (hostRequestSequence.get(runState.level.id) === requestSequence
+      && hostContextVersion === contextVersion
+      && gameMode === 'overstimulated'
+      && selectedLevel.id === runState.level.id) {
       document.querySelector('#host-status')!.textContent = 'HOST OFFLINE'
       document.querySelector('#host-line')!.textContent = 'The room is still yours. Your next run can try again.'
     }
@@ -266,13 +346,31 @@ function resizeCanvas() {
   const aspect = worldSize.width / worldSize.height
   const width = window.innerWidth
   const height = window.innerHeight
-  const cssWidth = Math.min(width, height * aspect)
+  const touchLayout = window.matchMedia('(max-width: 700px), (pointer: coarse)').matches
+  const portraitPhone = touchLayout && height > width
+  shell.classList.toggle('portrait-phone', portraitPhone)
+
+  const hudHeight = document.querySelector<HTMLElement>('.hud')!.getBoundingClientRect().height
+  const leftMargin = 16
+  const sidePanelSpace = 300
+  const minimumSideLayoutWidth = 640
+  const top = hudHeight + 8 + (portraitPhone ? 42 : 0)
+  const bottom = height - (touchLayout ? 190 : 0)
+  const availableHeight = Math.max(0, bottom - top)
+  const availableWidthWithPanel = width - leftMargin - sidePanelSpace
+  const panelWidth = gameMode === 'overstimulated'
+    && Math.min(availableWidthWithPanel, availableHeight * aspect) >= minimumSideLayoutWidth
+    ? sidePanelSpace
+    : 0
+  shell.classList.toggle('host-log-side', panelWidth > 0)
+  const availableWidth = Math.max(0, width - leftMargin - (panelWidth || leftMargin))
+  const cssWidth = Math.min(availableWidth, availableHeight * aspect)
   const cssHeight = cssWidth / aspect
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 2)
   canvas.style.width = `${cssWidth}px`
   canvas.style.height = `${cssHeight}px`
-  canvas.style.left = `${width / 2}px`
-  canvas.style.top = `${height / 2}px`
+  canvas.style.left = `${leftMargin + availableWidth / 2}px`
+  canvas.style.top = `${top + availableHeight / 2}px`
   canvas.width = Math.round(worldSize.width * pixelRatio)
   canvas.height = Math.round(worldSize.height * pixelRatio)
 }
@@ -293,7 +391,9 @@ function begin() {
   shell.classList.toggle('daily-mode', gameMode === 'daily')
   document.querySelector('#heatmap-toggle')!.setAttribute('aria-pressed', 'false')
   document.querySelector('#heatmap-toggle')!.textContent = 'SHOW RUN HEATMAP'
-  updateHostLog(state.adaptation)
+  if (gameMode === 'overstimulated' && !state.adaptation && pendingHostRequests.has(runLevel.id)) showHostThinking()
+  else updateHostLog(state.adaptation)
+  showHostSpeech(state.adaptation)
   document.querySelector('#score-form')!.classList.add('hidden')
   document.querySelector('#score-status')!.textContent = ''
   shell.classList.remove('finished')
@@ -314,7 +414,9 @@ function showMenu() {
   shell.classList.remove('playing')
   shell.classList.remove('finished', 'show-heatmap')
   shell.classList.toggle('daily-mode', gameMode === 'daily')
-  state = createInitialState(selectedLevel)
+  state = createInitialState(selectedLevel, null, undefined, gameMode)
+  hostSpeechRemaining = 0
+  document.querySelector('#host-speech')!.classList.add('hidden')
   menu.classList.remove('hidden')
   message.classList.add('hidden')
   info.classList.add('hidden')
@@ -323,7 +425,6 @@ function showMenu() {
 function endRun() {
   if (!running) return
   running = false
-  latestCompletedRunId = state.telemetry.runId
   shell.classList.remove('playing')
   shell.classList.add('finished')
   const escaped = state.status === 'escaped'
@@ -341,7 +442,7 @@ function endRun() {
   document.querySelector('#score-form')!.classList.toggle('hidden', !escaped)
   document.querySelector('#score-status')!.textContent = ''
   message.classList.remove('hidden')
-  if (gameMode === 'overstimulated') void requestHost(state, generation)
+  if (gameMode === 'overstimulated') void requestHost(state)
   updateAudioMood(0, false, false)
 }
 
@@ -349,7 +450,7 @@ async function openLeaderboard() {
   const requestId = ++leaderboardRequestId
   const boardMode = gameMode
   document.querySelector('#info-content')!.innerHTML = `
-    <div class="eyebrow">${boardMode === 'daily' ? 'DAILY GATHERING' : 'OVERSTIMULATED'}</div><h2>LEADERBOARD</h2><p class="loading">Listening for the room...</p>
+    <div class="eyebrow">${boardMode === 'daily' ? 'DAILY GATHERING' : 'AI HOST MODE'}</div><h2>LEADERBOARD</h2><p class="loading">Listening for the room...</p>
   `
   info.classList.remove('hidden')
   const boardDay = getIstDateString()
@@ -378,6 +479,7 @@ document.querySelectorAll<HTMLButtonElement>('.mode').forEach((button) => {
     if (nextMode !== 'daily' && nextMode !== 'overstimulated') return
     gameMode = nextMode
     generation++
+    hostContextVersion++
     leaderboardRequestId++
     document.querySelectorAll('.mode').forEach((modeButton) => {
       modeButton.classList.toggle('active', modeButton === button)
@@ -386,8 +488,9 @@ document.querySelectorAll<HTMLButtonElement>('.mode').forEach((button) => {
     document.querySelector('#place-picker')!.classList.toggle('hidden', gameMode === 'daily')
     document.querySelector('#daily-date')!.classList.toggle('hidden', gameMode !== 'daily')
     shell.classList.toggle('daily-mode', gameMode === 'daily')
-    document.querySelector('#leaderboard')!.textContent = gameMode === 'daily' ? 'DAILY BOARD' : 'OVERSTIMULATED BOARD'
+    document.querySelector('#leaderboard')!.textContent = gameMode === 'daily' ? 'DAILY BOARD' : 'AI HOST BOARD'
     updateHostLog(gameMode === 'overstimulated' ? restoreHostAdaptation(selectedLevel.id) : null)
+    resizeCanvas()
   })
 })
 
@@ -436,6 +539,7 @@ document.querySelectorAll<HTMLButtonElement>('.place').forEach((button) => {
     if (!level) throw new Error(`Unknown place selected: ${button.dataset.level}`)
     selectedLevel = level
     generation++
+    hostContextVersion++
     updateHostLog(gameMode === 'overstimulated' ? restoreHostAdaptation(level.id) : null)
     document.querySelectorAll('.place').forEach((place) => {
       place.classList.remove('active')
@@ -521,6 +625,11 @@ function animate(now: number) {
     }
     updateAudioMood(state.roomEnergy, state.inVision || state.pitchActive || state.inAiTrap, Boolean(state.quietZone))
     if (state.status !== 'playing') endRun()
+  }
+  if (hostSpeechRemaining > 0 && !document.hidden) {
+    hostSpeechRemaining = Math.max(0, hostSpeechRemaining - dt)
+    positionHostSpeech()
+    if (hostSpeechRemaining === 0) document.querySelector('#host-speech')!.classList.add('hidden')
   }
   renderGame(canvas, state, showHeatmap, showHeatmap
     ? hostAdaptations.get(state.level.id) ?? state.adaptation

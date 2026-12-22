@@ -46,6 +46,7 @@ export type GameState = {
   inVision: boolean
   exitNearby: boolean
   exposureLoad: number
+  safeStartRemaining: number
   slowMoRemaining: number
   nearMissTimer: number
   nearMissCount: number
@@ -73,7 +74,8 @@ const PLAYER_RADIUS = 10
 const PLAYER_SPEED = 156
 const CONE_RANGE = TILE_SIZE * 5
 const BASE_CONE_HALF_ANGLE = Math.PI / 5.2
-const DRAIN_PER_SECOND = 100 / 0.45
+const DRAIN_PER_SECOND = 40
+const SAFE_START_SECONDS = 1.5
 const QUIET_RECHARGE_PER_SECOND = 13
 const JOY_MULTIPLIERS = [1, 1.5, 2, 3]
 
@@ -158,6 +160,7 @@ export function createInitialState(
     inVision: false,
     exitNearby: false,
     exposureLoad: 0,
+    safeStartRemaining: SAFE_START_SECONDS,
     slowMoRemaining: 0,
     nearMissTimer: 0,
     nearMissCount: 0,
@@ -401,6 +404,9 @@ function boundaryHeld(state: GameState, sound: Sound) {
 export function stepGame(state: GameState, dt: number, keys: Set<string>, sound: Sound) {
   if (state.status !== 'playing') return
   const realDt = Math.max(0, Math.min(dt, 0.05))
+  const safeStartAtFrame = state.safeStartRemaining
+  const safeStartAfterFrame = Math.max(0, state.safeStartRemaining - realDt)
+  state.safeStartRemaining = safeStartAfterFrame < 1e-9 ? 0 : safeStartAfterFrame
   const slowScale = state.slowMoRemaining > 0 ? 0.25 : 1
   const frameTime = realDt * slowScale
   state.slowMoRemaining = Math.max(0, state.slowMoRemaining - realDt)
@@ -428,13 +434,21 @@ export function stepGame(state: GameState, dt: number, keys: Set<string>, sound:
     state.battery = Math.min(100, state.battery + QUIET_RECHARGE_PER_SECOND * frameTime)
     state.quietPulse += frameTime
   }
-  if (isExposed) {
-    const drain = DRAIN_PER_SECOND * frameTime
+  const nonConeExposure = !state.quietZone && (state.pitchActive || state.inAiTrap)
+  const unprotectedConeTime = realDt - safeStartAtFrame
+  const coneExposureTime = !state.quietZone && state.inVision && unprotectedConeTime > 1e-9
+    ? unprotectedConeTime
+    : 0
+  const drainTime = nonConeExposure
+    ? frameTime
+    : realDt > 0 ? frameTime * (coneExposureTime / realDt) : 0
+  if (drainTime > 0) {
+    const drain = DRAIN_PER_SECOND * drainTime
     state.exposureLoad += drain
     state.battery = Math.max(0, state.battery - drain)
   }
   if (wasExposed && !isExposed) {
-    if (state.exposureLoad >= 75 && state.battery > 0) boundaryHeld(state, sound)
+    if (state.exposureLoad >= 30 && state.battery > 0) boundaryHeld(state, sound)
     state.exposureLoad = 0
   } else if (!isExposed) {
     state.exposureLoad = 0
