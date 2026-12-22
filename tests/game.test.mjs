@@ -3,6 +3,8 @@ import test from 'node:test'
 import { canSeePlayer, createInitialState, exitDistanceInSteps, isHazardActive, stepGame } from '../src/game.ts'
 import { GRID_HEIGHT, GRID_WIDTH, TILE_SIZE, levels } from '../src/levelSchema.ts'
 import { getBestScore, saveBestScore } from '../src/scores.ts'
+import { fallbackHostSuggestion, validateHostSuggestion, validateHostTelemetry } from '../shared/aiHost.ts'
+import hostHandler from '../api/host.ts'
 
 const silentSound = { play() {} }
 
@@ -163,6 +165,189 @@ test('best scores persist independently per place and reject non-best runs', () 
   assert.equal(getBestScore('family-wedding'), 1200)
   assert.equal(getBestScore('tech-networking-mixer'), 700)
   delete globalThis.localStorage
+})
+
+test('AI Host validates strict telemetry and reachable adaptations with hot-tile coverage', () => {
+  const level = levels[0]
+  const heatmap = Array.from({ length: GRID_HEIGHT }, () => Array(GRID_WIDTH).fill(0))
+  heatmap[5][3] = 9
+  const suggestion = {
+    habit: 'You loop back through the buffet.',
+    counter: 'A relative pauses by that aisle.',
+    taunt: 'We saved you a spot.',
+    npcs: [{ id: 0, waypoints: [[3, 5], [2, 5]] }],
+    traps: [[3, 5]],
+  }
+  assert.equal(validateHostSuggestion(level, suggestion, heatmap).ok, true)
+  assert.equal(validateHostSuggestion(level, { ...suggestion, traps: [[3, 5], [4, 5], [5, 5], [6, 5], [7, 5]] }, heatmap).ok, false)
+  assert.equal(validateHostSuggestion(level, { ...suggestion, traps: [[3, 3]] }, heatmap).ok, false)
+  assert.equal(validateHostSuggestion(level, { ...suggestion, npcs: [{ id: 0, waypoints: [[3, 5], [3, 3]] }], traps: [] }, heatmap).ok, false)
+
+  const fallback = fallbackHostSuggestion(level, heatmap)
+  assert.equal(validateHostSuggestion(level, fallback, heatmap).ok, true)
+  const spawnHeatmap = Array.from({ length: GRID_HEIGHT }, () => Array(GRID_WIDTH).fill(0))
+  spawnHeatmap[level.spawn.y][level.spawn.x] = 12
+  const protectedTileFallback = fallbackHostSuggestion(level, spawnHeatmap)
+  assert.equal(validateHostSuggestion(level, protectedTileFallback, spawnHeatmap).ok, true)
+
+  const telemetry = {
+    runId: 'run-test-1234',
+    levelId: level.id,
+    pathHeatmap: heatmap,
+    favoriteQuietZone: null,
+    firstMoveDirection: 'left',
+    genuineMomentsOrder: ['good-food'],
+    burnedOutAt: null,
+    previousCounterWorked: null,
+    quietZoneVisits: {},
+    counterTriggered: false,
+    outcome: 'escaped',
+  }
+  assert.ok(validateHostTelemetry(telemetry, level))
+  assert.equal(validateHostTelemetry({ ...telemetry, pathHeatmap: [[1]] }, level), null)
+  assert.equal(validateHostTelemetry({ ...telemetry, favoriteQuietZone: 'VIP lounge' }, level), null)
+})
+
+test('run telemetry captures movement, quiet-zone preference, collectible order, and trap result', () => {
+  const adaptation = {
+    runId: 'previous-run',
+    status: 'FALLBACK',
+    habit: 'You loop back.',
+    counter: 'Try a different route.',
+    taunt: 'We saved you a spot.',
+    npcs: [],
+    traps: [[14, 3]],
+    line: 'The room remembers.',
+    lastCounterResult: 'Last counter missed.',
+  }
+  const state = createInitialState(levels[0], adaptation, 'telemetry-run-id')
+  assert.equal(state.telemetry.pathHeatmap[12][17], 1)
+  state.player = { x: 16.5 * TILE_SIZE, y: 1.5 * TILE_SIZE }
+  stepGame(state, 0.2, new Set(['a']), silentSound)
+  assert.equal(state.telemetry.firstMoveDirection, 'left')
+  assert.equal(state.telemetry.favoriteQuietZone, 'BALCONY')
+  assert.equal(state.telemetry.counterTriggered, false)
+  state.player = { x: 14.5 * TILE_SIZE, y: 3.5 * TILE_SIZE }
+  stepGame(state, 0.016, new Set(), silentSound)
+  assert.equal(state.telemetry.counterTriggered, true)
+  assert.equal(state.inAiTrap, true)
+  state.player = { x: 7.5 * TILE_SIZE, y: 2.5 * TILE_SIZE }
+  stepGame(state, 0.016, new Set(), silentSound)
+  assert.deepEqual(state.telemetry.genuineMomentsOrder, ['real-friend-chat'])
+})
+
+test('AI Host API returns a validated rule fallback without provider credentials', async () => {
+  const saved = ['GEMINI_API_KEY', 'GROQ_API_KEY'].map((key) => process.env[key])
+  delete process.env.GEMINI_API_KEY
+  delete process.env.GROQ_API_KEY
+  const level = levels[0]
+  const heatmap = Array.from({ length: GRID_HEIGHT }, () => Array(GRID_WIDTH).fill(0))
+  heatmap[5][3] = 4
+  const request = {
+    method: 'POST',
+    body: {
+      telemetry: {
+        runId: 'run-api-test-5678',
+        levelId: level.id,
+        pathHeatmap: heatmap,
+        favoriteQuietZone: null,
+        firstMoveDirection: 'left',
+        genuineMomentsOrder: [],
+        burnedOutAt: null,
+        previousCounterWorked: null,
+        quietZoneVisits: {},
+        counterTriggered: false,
+        outcome: 'escaped',
+      },
+      memory: { lastCounters: ['old counter'] },
+    },
+  }
+  let statusCode = 0
+  let body
+  const response = {
+    status(code) { statusCode = code; return this },
+    json(value) { body = value },
+  }
+  try {
+    await hostHandler(request, response)
+  } finally {
+    for (const [index, key] of ['GEMINI_API_KEY', 'GROQ_API_KEY'].entries()) {
+      if (saved[index] === undefined) delete process.env[key]
+      else process.env[key] = saved[index]
+    }
+  }
+  assert.equal(statusCode, 200)
+  assert.equal(body.status, 'FALLBACK')
+  assert.equal(body.runId, request.body.telemetry.runId)
+  assert.equal(validateHostSuggestion(level, body, heatmap).ok, true)
+})
+
+test('AI Host retries a rejected Gemini counter with the validation reason', async () => {
+  const savedKey = process.env.GEMINI_API_KEY
+  const savedModel = process.env.GEMINI_MODEL
+  const savedFetch = globalThis.fetch
+  process.env.GEMINI_API_KEY = 'test-key'
+  process.env.GEMINI_MODEL = 'test-model'
+  const level = levels[0]
+  const heatmap = Array.from({ length: GRID_HEIGHT }, () => Array(GRID_WIDTH).fill(0))
+  heatmap[5][3] = 4
+  const valid = {
+    habit: 'You loop back through the buffet.',
+    counter: 'A relative pauses by that aisle.',
+    taunt: 'We saved you a spot.',
+    npcs: [{ id: 0, waypoints: [[3, 5], [2, 5]] }],
+    traps: [[3, 5]],
+  }
+  const prompts = []
+  globalThis.fetch = async (_url, options) => {
+    const body = JSON.parse(options.body)
+    prompts.push(body.contents[0].parts[0].text)
+    const suggestion = prompts.length === 1 ? { ...valid, traps: [[3, 3]] } : valid
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return { candidates: [{ content: { parts: [{ text: JSON.stringify(suggestion) }] } }] }
+      },
+    }
+  }
+  const request = {
+    method: 'POST',
+    body: {
+      telemetry: {
+        runId: 'run-retry-test-9876',
+        levelId: level.id,
+        pathHeatmap: heatmap,
+        favoriteQuietZone: null,
+        firstMoveDirection: 'left',
+        genuineMomentsOrder: [],
+        burnedOutAt: null,
+        previousCounterWorked: null,
+        quietZoneVisits: {},
+        counterTriggered: false,
+        outcome: 'escaped',
+      },
+      memory: { lastCounters: [] },
+    },
+  }
+  let responseBody
+  const response = {
+    status() { return this },
+    json(value) { responseBody = value },
+  }
+  try {
+    await hostHandler(request, response)
+  } finally {
+    globalThis.fetch = savedFetch
+    if (savedKey === undefined) delete process.env.GEMINI_API_KEY
+    else process.env.GEMINI_API_KEY = savedKey
+    if (savedModel === undefined) delete process.env.GEMINI_MODEL
+    else process.env.GEMINI_MODEL = savedModel
+  }
+  assert.equal(prompts.length, 2)
+  assert.match(prompts[1], /trap is on a wall or protected tile/)
+  assert.equal(responseBody.status, 'VERIFIED')
+  assert.equal(responseBody.runId, request.body.telemetry.runId)
 })
 
 test('moments are collected and interacting at the Quiet Exit banks score', () => {

@@ -6,6 +6,7 @@ import { renderGame } from './render'
 import { AudioSystem } from './audio'
 import { getDailyLeaderboard, getLocalLeaderboard, saveLocalScore, submitDailyScore } from './network'
 import { saveBestScore } from './scores'
+import type { HostAdaptation, HostMemory, HostTelemetry } from '../shared/aiHost'
 
 document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
   <main class="shell">
@@ -46,11 +47,23 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
       <div class="eyebrow" id="message-eyebrow">QUIET EXIT</div>
       <h2 id="message-title">YOU LEFT ON YOUR TERMS</h2>
       <p id="message-copy"></p>
+      <button id="heatmap-toggle" class="heatmap-toggle" type="button" aria-pressed="false">SHOW RUN HEATMAP</button>
       <div class="message-actions">
         <button id="restart" class="primary" type="button">TRY AGAIN <span>R</span></button>
         <button id="menu-button" type="button">CHOOSE PLACE</button>
       </div>
     </section>
+
+    <aside id="host-log" class="host-log" aria-label="Host's Log">
+      <div class="host-log-heading"><b>HOST'S LOG</b><span id="host-status">OBSERVING</span></div>
+      <div><small>HABIT SEEN</small><p id="host-habit">The Host is learning your route.</p></div>
+      <div><small>COUNTER CHOSEN</small><p id="host-counter">Your next room adapts after this run.</p></div>
+      <div class="host-log-meta">
+        <span><small>VALIDATION STATUS</small><b id="host-validation">AWAITING RUN</b></span>
+        <span><small>LAST COUNTER RESULT</small><b id="host-result">No counter result yet.</b></span>
+      </div>
+      <p id="host-line" class="host-line">Take your time. The room is paying attention.</p>
+    </aside>
 
     <section id="info" class="overlay modal hidden" role="dialog" aria-modal="true">
       <button class="close" type="button" aria-label="Close">×</button>
@@ -77,6 +90,106 @@ let selectedLevel = levels[0]
 let state: GameState = createInitialState(selectedLevel)
 let lastTime = performance.now()
 let running = false
+let generation = 0
+let latestCompletedRunId = ''
+let showHeatmap = false
+let moodSignature = ''
+const hostAdaptations = new Map<string, HostAdaptation>()
+
+function updateAudioMood(roomEnergy: number, anxious: boolean, quiet: boolean) {
+  const signature = `${roomEnergy}:${anxious}:${quiet}`
+  if (signature === moodSignature) return
+  moodSignature = signature
+  audio.updateMood(roomEnergy, anxious, quiet)
+}
+
+function readHostMemory(levelId: string): HostMemory {
+  try {
+    const raw = localStorage.getItem(`low-battery-host-memory:${levelId}`)
+    if (!raw) return { lastCounters: [] }
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return { lastCounters: [] }
+    const counters = (parsed as { lastCounters?: unknown }).lastCounters
+    return {
+      lastCounters: Array.isArray(counters)
+        ? counters.filter((item): item is string => typeof item === 'string').slice(-3)
+        : [],
+    }
+  } catch {
+    return { lastCounters: [] }
+  }
+}
+
+function restoreHostAdaptation(levelId: string) {
+  const cached = hostAdaptations.get(levelId)
+  if (cached) return cached
+  try {
+    const raw = localStorage.getItem(`low-battery-host-adaptation:${levelId}`)
+    if (!raw) return null
+    const candidate: unknown = JSON.parse(raw)
+    if (!candidate || typeof candidate !== 'object') return null
+    const adaptation = candidate as HostAdaptation
+    if (adaptation.status !== 'VERIFIED' && adaptation.status !== 'FALLBACK') return null
+    if (!Array.isArray(adaptation.npcs) || !Array.isArray(adaptation.traps)) return null
+    hostAdaptations.set(levelId, adaptation)
+    return adaptation
+  } catch {
+    return null
+  }
+}
+
+function updateHostLog(adaptation: HostAdaptation | null) {
+  document.querySelector('#host-habit')!.textContent = adaptation?.habit ?? 'The Host is learning your route.'
+  document.querySelector('#host-counter')!.textContent = adaptation?.counter ?? 'Your next room adapts after this run.'
+  document.querySelector('#host-validation')!.textContent = adaptation?.status ?? 'AWAITING RUN'
+  document.querySelector('#host-validation')!.className = adaptation?.status === 'VERIFIED' ? 'verified' : adaptation?.status === 'FALLBACK' ? 'fallback' : ''
+  document.querySelector('#host-result')!.textContent = adaptation?.lastCounterResult ?? 'No counter result yet.'
+  document.querySelector('#host-line')!.textContent = adaptation?.line ?? 'Take your time. The room is paying attention.'
+  document.querySelector('#host-status')!.textContent = adaptation ? 'NEXT RUN READY' : 'OBSERVING'
+}
+
+function runTelemetrySnapshot(runState: GameState): HostTelemetry {
+  return {
+    ...runState.telemetry,
+    pathHeatmap: runState.telemetry.pathHeatmap.map((row) => [...row]),
+    genuineMomentsOrder: [...runState.telemetry.genuineMomentsOrder],
+    quietZoneVisits: { ...runState.telemetry.quietZoneVisits },
+    burnedOutAt: runState.telemetry.burnedOutAt ? [...runState.telemetry.burnedOutAt] as [number, number] : null,
+  }
+}
+
+async function requestHost(runState: GameState, token: number) {
+  const telemetry = runTelemetrySnapshot(runState)
+  document.querySelector('#host-status')!.textContent = 'HOST THINKING'
+  try {
+    const response = await fetch('/api/host', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ telemetry, memory: readHostMemory(runState.level.id) }),
+      signal: AbortSignal.timeout(26000),
+    })
+    if (!response.ok) throw new Error(`Host returned HTTP ${response.status}`)
+    const result = await response.json() as HostAdaptation
+    if (token !== generation || selectedLevel.id !== runState.level.id
+      || latestCompletedRunId !== telemetry.runId || result.runId !== telemetry.runId) return
+    if (result.status !== 'VERIFIED' && result.status !== 'FALLBACK') throw new Error('Host response has an invalid validation status')
+    hostAdaptations.set(runState.level.id, result)
+    const oldMemory = readHostMemory(runState.level.id)
+    const lastCounters = [...oldMemory.lastCounters, result.counter].slice(-3)
+    try {
+      localStorage.setItem(`low-battery-host-memory:${runState.level.id}`, JSON.stringify({ lastCounters }))
+      localStorage.setItem(`low-battery-host-adaptation:${runState.level.id}`, JSON.stringify(result))
+    } catch {
+      // The in-memory adaptation still works if browser storage is unavailable.
+    }
+    updateHostLog(result)
+  } catch {
+    if (token === generation && selectedLevel.id === runState.level.id && latestCompletedRunId === telemetry.runId) {
+      document.querySelector('#host-status')!.textContent = 'HOST OFFLINE'
+      document.querySelector('#host-line')!.textContent = 'The room is still yours. Your next run can try again.'
+    }
+  }
+}
 
 const keys = new Set<string>()
 const touchKeys = new Set<string>()
@@ -99,18 +212,28 @@ window.addEventListener('resize', resizeCanvas)
 resizeCanvas()
 
 function begin() {
-  state = createInitialState(selectedLevel)
+  generation++
+  state = createInitialState(selectedLevel, restoreHostAdaptation(selectedLevel.id))
   running = true
+  showHeatmap = false
+  shell.classList.remove('show-heatmap')
+  document.querySelector('#heatmap-toggle')!.setAttribute('aria-pressed', 'false')
+  document.querySelector('#heatmap-toggle')!.textContent = 'SHOW RUN HEATMAP'
+  updateHostLog(state.adaptation)
+  shell.classList.remove('finished')
   shell.classList.add('playing')
   menu.classList.add('hidden')
   message.classList.add('hidden')
   info.classList.add('hidden')
   audio.start()
-  audio.updateMood(0, false, false)
+  moodSignature = ''
+  updateAudioMood(0, false, false)
   lastTime = performance.now()
 }
 
 function showMenu() {
+  generation++
+  shell.classList.remove('show-heatmap')
   running = false
   shell.classList.remove('playing')
   state = createInitialState(selectedLevel)
@@ -122,7 +245,9 @@ function showMenu() {
 function endRun() {
   if (!running) return
   running = false
+  latestCompletedRunId = state.telemetry.runId
   shell.classList.remove('playing')
+  shell.classList.add('finished')
   const escaped = state.status === 'escaped'
   const timedOut = state.status === 'timed-out'
   document.querySelector('#message-eyebrow')!.textContent = escaped ? 'QUIET EXIT · JOY BANKED' : timedOut ? 'THE GATHERING HAS ENDED' : 'SOCIAL BATTERY EMPTY'
@@ -136,11 +261,12 @@ function endRun() {
       : `BURNED OUT ${exitDistanceInSteps(state)} STEPS FROM THE EXIT WITH ${Math.round(state.score).toLocaleString()} JOY. ${collected} genuine moments · unbanked Joy forfeited.`
   document.querySelector('#message-copy')!.textContent = resultCopy
   message.classList.remove('hidden')
+  void requestHost(state, generation)
   if (escaped) {
     if (state.level.id === levels[0].id) saveLocalScore(state.bankedScore)
     void submitDailyScore(state.bankedScore)
   }
-  audio.updateMood(0, false, false)
+  updateAudioMood(0, false, false)
 }
 
 async function openLeaderboard() {
@@ -159,6 +285,13 @@ async function openLeaderboard() {
 
 document.querySelector('#start')!.addEventListener('click', begin)
 document.querySelector('#restart')!.addEventListener('click', begin)
+document.querySelector('#heatmap-toggle')!.addEventListener('click', (event) => {
+  showHeatmap = !showHeatmap
+  shell.classList.toggle('show-heatmap', showHeatmap)
+  const button = event.currentTarget as HTMLButtonElement
+  button.setAttribute('aria-pressed', String(showHeatmap))
+  button.textContent = showHeatmap ? 'HIDE RUN HEATMAP' : 'SHOW RUN HEATMAP'
+})
 document.querySelector('#menu-button')!.addEventListener('click', showMenu)
 document.querySelector('#leaderboard')!.addEventListener('click', openLeaderboard)
 document.querySelector('.close')!.addEventListener('click', () => info.classList.add('hidden'))
@@ -168,6 +301,8 @@ document.querySelectorAll<HTMLButtonElement>('.place').forEach((button) => {
     const level = levels.find((candidate) => candidate.id === button.dataset.level)
     if (!level) throw new Error(`Unknown place selected: ${button.dataset.level}`)
     selectedLevel = level
+    generation++
+    updateHostLog(restoreHostAdaptation(level.id))
     document.querySelectorAll('.place').forEach((place) => {
       place.classList.remove('active')
       place.setAttribute('aria-pressed', 'false')
@@ -224,10 +359,12 @@ function animate(now: number) {
     document.querySelector('#score')!.textContent = Math.floor(state.score).toLocaleString()
     document.querySelector('#multiplier')!.textContent = `${state.joyMultiplier.toFixed(1)}x`
     document.querySelector('#energy')!.textContent = `${state.roomEnergy} / 3`
-    audio.updateMood(state.roomEnergy, state.inVision || state.pitchActive, Boolean(state.quietZone))
+    updateAudioMood(state.roomEnergy, state.inVision || state.pitchActive || state.inAiTrap, Boolean(state.quietZone))
     if (state.status !== 'playing') endRun()
   }
-  renderGame(canvas, state)
+  renderGame(canvas, state, showHeatmap, showHeatmap
+    ? hostAdaptations.get(state.level.id) ?? state.adaptation
+    : null)
   requestAnimationFrame(animate)
 }
 requestAnimationFrame(animate)

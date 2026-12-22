@@ -1,6 +1,7 @@
 import { GRID_HEIGHT, GRID_WIDTH, TILE_SIZE, WORLD_HEIGHT, WORLD_WIDTH, isSolidTile, tileCenter } from './levelSchema'
 import type { GameState, Person } from './game'
 import { isHazardActive } from './game'
+import type { HostAdaptation } from '../shared/aiHost'
 
 const COLORS = {
   floor: '#171a34',
@@ -174,6 +175,17 @@ function drawHazards(ctx: CanvasRenderingContext2D, state: GameState) {
 function drawNpc(ctx: CanvasRenderingContext2D, npc: Person) {
   ctx.save()
   ctx.translate(npc.x, npc.y)
+  if (npc.aiModified) {
+    ctx.strokeStyle = `rgba(255,176,112,${0.65 + (Math.sin(performance.now() / 170) + 1) * 0.16})`
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.ellipse(0, 7, 16, 25, 0, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.fillStyle = '#ffc18e'
+    ctx.font = '700 8px "DM Mono", monospace'
+    ctx.textAlign = 'center'
+    ctx.fillText('HOST', 0, -23)
+  }
   ctx.fillStyle = 'rgba(0,0,0,.24)'
   ctx.beginPath()
   ctx.ellipse(0, 16, 11, 5, 0, 0, Math.PI * 2)
@@ -207,6 +219,67 @@ function drawNpc(ctx: CanvasRenderingContext2D, npc: Person) {
   }
 }
 
+function drawAiTraps(ctx: CanvasRenderingContext2D, traps: [number, number][]) {
+  for (const [x, y] of traps) {
+    const pulse = 0.55 + (Math.sin(performance.now() / 210 + x + y) + 1) * 0.2
+    const px = x * TILE_SIZE
+    const py = y * TILE_SIZE
+    ctx.fillStyle = `rgba(255,104,151,${pulse * 0.2})`
+    ctx.fillRect(px + 3, py + 3, TILE_SIZE - 6, TILE_SIZE - 6)
+    ctx.strokeStyle = `rgba(255,171,134,${pulse})`
+    ctx.lineWidth = 2
+    ctx.strokeRect(px + 3, py + 3, TILE_SIZE - 6, TILE_SIZE - 6)
+    ctx.fillStyle = '#ffd2bd'
+    ctx.font = '700 7px "DM Mono", monospace'
+    ctx.textAlign = 'center'
+    ctx.fillText('ICEBREAKER', px + TILE_SIZE / 2, py + TILE_SIZE - 5)
+    ctx.textAlign = 'left'
+  }
+}
+
+function drawHeatmap(ctx: CanvasRenderingContext2D, state: GameState, preview: HostAdaptation | null) {
+  const maximum = Math.max(1, ...state.telemetry.pathHeatmap.flat())
+  for (let y = 0; y < GRID_HEIGHT; y++) {
+    for (let x = 0; x < GRID_WIDTH; x++) {
+      const count = state.telemetry.pathHeatmap[y][x]
+      if (!count) continue
+      const intensity = Math.min(0.7, 0.12 + (count / maximum) * 0.58)
+      ctx.fillStyle = `rgba(94,206,255,${intensity})`
+      ctx.fillRect(x * TILE_SIZE + 2, y * TILE_SIZE + 2, TILE_SIZE - 4, TILE_SIZE - 4)
+    }
+  }
+  ctx.fillStyle = 'rgba(9,10,22,.86)'
+  ctx.fillRect(WORLD_WIDTH - 282, 12, 268, 28)
+  ctx.fillStyle = '#8edfff'
+  ctx.font = '500 9px "DM Mono", monospace'
+  ctx.textAlign = 'right'
+  ctx.fillText('BLUE = YOUR PATH  ·  AMBER/PINK = HOST', WORLD_WIDTH - 22, 30)
+  ctx.textAlign = 'left'
+  if (preview) {
+    ctx.strokeStyle = 'rgba(255,176,112,.9)'
+    ctx.lineWidth = 2
+    ctx.setLineDash([6, 4])
+    for (const route of preview.npcs) {
+      const waypoints = route.waypoints
+      ctx.beginPath()
+      waypoints.forEach(([x, y], index) => {
+        const center = tileCenter({ x, y })
+        if (index === 0) ctx.moveTo(center.x, center.y)
+        else ctx.lineTo(center.x, center.y)
+      })
+      if (waypoints.length) {
+        const first = tileCenter({ x: waypoints[0][0], y: waypoints[0][1] })
+        ctx.lineTo(first.x, first.y)
+      }
+      ctx.stroke()
+    }
+    ctx.setLineDash([])
+    drawAiTraps(ctx, preview.traps)
+  } else {
+    drawAiTraps(ctx, state.aiTraps)
+  }
+}
+
 function drawPlayer(ctx: CanvasRenderingContext2D, state: GameState) {
   ctx.save()
   ctx.translate(state.player.x, state.player.y)
@@ -230,7 +303,12 @@ function drawPlayer(ctx: CanvasRenderingContext2D, state: GameState) {
   ctx.restore()
 }
 
-export function renderGame(canvas: HTMLCanvasElement, state: GameState) {
+export function renderGame(
+  canvas: HTMLCanvasElement,
+  state: GameState,
+  showHeatmap = false,
+  heatmapPreview: HostAdaptation | null = null,
+) {
   const ctx = canvas.getContext('2d')!
   const scaleX = canvas.width / WORLD_WIDTH
   const scaleY = canvas.height / WORLD_HEIGHT
@@ -246,6 +324,7 @@ export function renderGame(canvas: HTMLCanvasElement, state: GameState) {
   drawExit(ctx, state)
   for (const moment of state.moments) drawMoment(ctx, moment, state.elapsed)
   for (const npc of state.npcs) drawNpc(ctx, npc)
+  drawAiTraps(ctx, state.aiTraps)
 
   for (const particle of state.particles) {
     ctx.globalAlpha = Math.max(0, particle.life)
@@ -271,6 +350,8 @@ export function renderGame(canvas: HTMLCanvasElement, state: GameState) {
   }
   ctx.globalAlpha = 1
   drawPlayer(ctx, state)
+
+  if (showHeatmap) drawHeatmap(ctx, state, heatmapPreview)
 
   if (state.quietZone) {
     ctx.strokeStyle = `rgba(165,255,207,${0.18 + (Math.sin(state.quietPulse * 5) + 1) * 0.13})`
@@ -308,7 +389,12 @@ export function renderGame(canvas: HTMLCanvasElement, state: GameState) {
   ctx.fillStyle = COLORS.mint
   ctx.font = '500 10px "DM Mono", monospace'
   ctx.fillText(state.level.venue, 24, 29)
-  if (state.exitNearby) {
+  if (state.inAiTrap) {
+    ctx.textAlign = 'center'
+    ctx.fillStyle = '#ffc18e'
+    ctx.fillText(state.adaptation?.taunt ?? 'Awkward icebreaker: so, what do you do?', WORLD_WIDTH / 2, WORLD_HEIGHT - 18)
+    ctx.textAlign = 'left'
+  } else if (state.exitNearby) {
     ctx.textAlign = 'center'
     ctx.fillStyle = COLORS.mint
     ctx.fillText('E / TAP  ·  LEAVE WITH YOUR BOUNDARIES', WORLD_WIDTH / 2, WORLD_HEIGHT - 18)
