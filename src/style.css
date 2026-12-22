@@ -346,3 +346,59 @@ button { font: inherit; cursor: pointer; }
   .how-lines { margin-top: 8px; }
   .how-lines p { margin: 3px 0; }
 }
+
+#controls-hint, #player-badge { display: none; }
+.shell.playing #controls-hint {
+  display: flex;
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  gap: 10px;
+  padding: 6px 12px;
+  background: rgba(13, 15, 32, .86);
+  border: 1px solid rgba(255, 212, 138, .3);
+  border-radius: 999px;
+  font: 9px Consolas, monospace;
+  color: #e2e5f4;
+  pointer-events: none;
+}
+.shell.playing #controls-hint b {
+  display: inline-block;
+  padding: 1px 5px;
+  margin-right: 4px;
+  background: #ffd48a;
+  color: #111329;
+  border-radius: 3px;
+}
+.shell.playing #player-badge {
+  display: flex;
+  position: absolute;
+  z-index: 6;
+  right: 16px;
+  bottom: 14px;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 12px 7px 9px;
+  background: rgba(15, 13, 28, .9);
+  border: 2px solid #ffd48a;
+  border-radius: 10px;
+  box-shadow: 0 8px 20px rgba(0,0,0,.35);
+  pointer-events: none;
+}
+#player-face {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  background: #232746;
+  border-radius: 8px;
+}
+.player-badge-meta { display: flex; flex-direction: column; }
+.player-badge-meta small { font: 7px Consolas, monospace; color: #ffd48a; letter-spacing: .8px; }
+.player-badge-meta b { font: 700 10px Consolas, monospace; color: #fff; }
+@media (max-width: 700px), (pointer: coarse) {
+  .shell.playing #controls-hint, .shell.playing #player-badge { display: none; }
+}

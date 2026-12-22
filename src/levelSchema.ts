@@ -1,5 +1,6 @@
 import weddingJson from './levels/family-wedding.json' with { type: 'json' }
 import mixerJson from './levels/tech-networking-mixer.json' with { type: 'json' }
+import festJson from './levels/college-fest.json' with { type: 'json' }
 
 export const GRID_WIDTH = 20
 export const GRID_HEIGHT = 14
@@ -62,7 +63,7 @@ function assertLevel(level: LevelDefinition) {
   if (level.tiles.some((row) => /[^.#T]/.test(row))) throw new Error(`Level "${level.id}" has an unknown tile`)
 }
 
-export const levels: LevelDefinition[] = [parseLevel(weddingJson), parseLevel(mixerJson)]
+export const levels: LevelDefinition[] = [parseLevel(weddingJson), parseLevel(mixerJson), parseLevel(festJson)]
 levels.forEach(assertLevel)
 
 export function getIstDateString(date = new Date()) {

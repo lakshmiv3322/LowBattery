@@ -6,13 +6,14 @@ import {
 import type { HostAdaptation, HostLevel, HostMemory, HostSuggestion, HostTelemetry } from '../shared/aiHost.ts'
 import wedding from '../src/levels/family-wedding.json' with { type: 'json' }
 import mixer from '../src/levels/tech-networking-mixer.json' with { type: 'json' }
+import fest from '../src/levels/college-fest.json' with { type: 'json' }
 
 type RequestLike = { method?: string; body?: unknown }
 type ResponseLike = { status(code: number): ResponseLike; json(body: unknown): void }
 type Provider = 'gemini' | 'groq'
 type ModelResult = { suggestion: HostSuggestion | null; error: string | null }
 
-const levels: HostLevel[] = [wedding, mixer]
+const levels: HostLevel[] = [wedding, mixer, fest]
 const RESPONSE_SCHEMA = `{"habit":"string","counter":"string","taunt":"string","npcs":[{"id":0,"waypoints":[[x,y],[x,y]]}],"traps":[[x,y]]}`
 const GEMINI_SCHEMA = {
   type: 'OBJECT',

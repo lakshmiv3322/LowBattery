@@ -95,6 +95,19 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
       <button data-key="right" aria-label="Move right">▶</button>
     </div>
     <button id="interact" type="button" aria-label="Use Quiet Exit">TAP</button>
+    <div id="controls-hint" aria-hidden="true">
+      <span><b>WASD</b> Move</span>
+      <span><b>E</b> Quiet Exit</span>
+      <span><b>R</b> Restart</span>
+      <span><b>M</b> Mute</span>
+    </div>
+    <div id="player-badge" aria-hidden="true">
+      <div id="player-face">😌</div>
+      <div class="player-badge-meta">
+        <small>YOUR VIBE</small>
+        <b id="player-mood">CALM</b>
+      </div>
+    </div>
   </main>
 `
 
@@ -491,6 +504,21 @@ function animate(now: number) {
     document.querySelector('#score')!.textContent = Math.floor(state.score).toLocaleString()
     document.querySelector('#multiplier')!.textContent = `${state.joyMultiplier.toFixed(1)}x`
     document.querySelector('#energy')!.textContent = `${state.roomEnergy} / 3`
+    const faceEl = document.querySelector('#player-face')!
+    const moodEl = document.querySelector('#player-mood')!
+    if (state.quietZone) {
+      faceEl.textContent = '😌'
+      moodEl.textContent = 'RECHARGING'
+    } else if (state.inVision || state.pitchActive || state.inAiTrap) {
+      faceEl.textContent = '😰'
+      moodEl.textContent = 'MASKING!'
+    } else if (state.battery < 30) {
+      faceEl.textContent = '😵‍💫'
+      moodEl.textContent = 'LOW BATTERY'
+    } else {
+      faceEl.textContent = '🙂'
+      moodEl.textContent = 'LOCKED IN'
+    }
     updateAudioMood(state.roomEnergy, state.inVision || state.pitchActive || state.inAiTrap, Boolean(state.quietZone))
     if (state.status !== 'playing') endRun()
   }
